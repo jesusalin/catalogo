@@ -48,6 +48,50 @@ Abre http://localhost:5173 y luego:
 
 Tus datos de contacto, pagos (Yape/Plin), redes y delivery están en `src/config/store.js`; el QR de Yape en `public/img/yape-qr.jpg`.
 
+## Roles del equipo
+
+El primer usuario que entra a `/admin/setup` queda como **Dueño**. Desde *Admin → Equipo y roles* el dueño agrega personas (deben estar registradas) y les asigna un rol:
+
+| Rol | Puede |
+|---|---|
+| **Dueño** | Todo, incluido gestionar el equipo y sus roles |
+| **Administrador** | Catálogo (productos, categorías, tallas), pedidos y reclamos |
+| **Vendedor** | Ver pedidos y cambiar su estado (solo mueve el stock al confirmar/cancelar) |
+| **Soporte** | Atender reclamos y ver pedidos |
+
+Los permisos los hacen cumplir `firestore.rules` (el menú del panel solo oculta lo que no corresponde).
+Los administradores creados antes de esta versión (sin campo `role`) se tratan como **Dueño**.
+
+## Usuarios de ejemplo (seeder)
+
+Crea las cuentas del equipo y un cliente de prueba directamente en Firebase (Authentication + Firestore):
+
+```bash
+npm i -D firebase-admin
+# Consola Firebase → Configuración del proyecto → Cuentas de servicio → "Generar nueva clave privada"
+# guarda el archivo como scripts/serviceAccountKey.json (ya está en .gitignore)
+npm run seed:users
+```
+
+| Correo | Contraseña | Rol |
+|---|---|---|
+| admin@gmail.com | admin123 | Dueño |
+| administrador@gmail.com | admin123 | Administrador |
+| vendedor@gmail.com | vendedor123 | Vendedor |
+| soporte@gmail.com | soporte123 | Soporte |
+| cliente@gmail.com | cliente123 | Cliente |
+
+Se puede ejecutar varias veces (no duplica). Cambia la lista en `scripts/seed-users.mjs`. Son contraseñas de demostración: cámbialas antes de usar la tienda en serio.
+
+## Reclamos
+
+Cuando un pedido está *Confirmado*, *En camino* o *Entregado*, el cliente puede reportar un problema desde la página de su pedido
+(no llegó, llegó dañado, producto/talla equivocada, incompleto u otro), con un enlace opcional a una foto. Hay un reclamo por pedido.
+Soporte, Administrador o Dueño lo atienden en *Admin → Reclamos*: lo toman (*En revisión*), responden y lo cierran (*Resuelto* o *Rechazado*).
+El cliente ve el estado y las respuestas en la página de su pedido.
+
+> Después de actualizar el código, vuelve a **publicar `firestore.rules`** en la consola de Firebase.
+
 ## Publicar en internet (opcional)
 
 ```bash

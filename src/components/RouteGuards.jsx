@@ -19,6 +19,13 @@ export function RequireAdmin({ children }) {
   return children;
 }
 
+/** Dentro del panel: si el rol no tiene el permiso, vuelve al dashboard. */
+export function RequirePerm({ perm, children }) {
+  const { can } = useAuth();
+  if (!can(perm)) return <Navigate to="/admin" replace />;
+  return children;
+}
+
 /** Solo acepta rutas internas ("/algo"): evita redirecciones abiertas a otros sitios. */
 export const safeNext = (value) =>
   value && value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\') ? value : null;

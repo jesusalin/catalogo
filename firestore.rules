@@ -12,8 +12,27 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    // ---------- Equipo y roles ----------
+    // Cada miembro del equipo tiene un documento en /admins/{uid} con el campo "role".
+    // Los documentos antiguos sin "role" se tratan como "dueno" (compatibilidad).
+    //   dueno    → todo, incluido gestionar el equipo
+    //   admin    → catálogo, pedidos y reclamos
+    //   vendedor → pedidos (ver y cambiar estado; solo toca el stock de los productos)
+    //   soporte  → reclamos (y ver pedidos)
+    function isStaff() {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function myRole() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', 'dueno');
+    }
+
+    function hasRole(roles) {
+      return isStaff() && myRole() in roles;
+    }
+
+    function validRole(r) {
+      return r in ['dueno', 'admin', 'vendedor', 'soporte'];
     }
 
     function str(v, min, max) {
@@ -27,25 +46,29 @@ service cloud.firestore {
     // ---------- Catálogo (lectura pública, escritura solo admin) ----------
     match /categories/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if hasRole(['dueno', 'admin']);
     }
 
     match /sizes/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if hasRole(['dueno', 'admin']);
     }
 
     match /products/{id} {
       // resource == null: permite consultar un id inexistente (la app muestra "no encontrado").
-      allow get: if resource == null || resource.data.active == true || isAdmin();
+      allow get: if resource == null || resource.data.active == true || isStaff();
       // El público debe consultar con where('active', '==', true).
-      allow list: if resource.data.active == true || isAdmin();
-      allow write: if isAdmin();
+      allow list: if resource.data.active == true || isStaff();
+      allow create, delete: if hasRole(['dueno', 'admin']);
+      // El vendedor solo puede mover el stock (al confirmar o cancelar un pedido).
+      allow update: if hasRole(['dueno', 'admin'])
+        || (hasRole(['vendedor'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'totalStock', 'soldCount', 'updatedAt']));
     }
 
     // ---------- Usuarios ----------
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow read: if signedIn() && (request.auth.uid == uid || hasRole(['dueno', 'admin']));
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name', 'email', 'phone', 'createdAt'])
@@ -61,18 +84,25 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ---------- Administradores ----------
-    // El primer administrador se crea UNA sola vez desde /admin/setup (lote atómico admins + meta/setup).
-    // Después, solo un administrador puede agregar o quitar otros.
+    // ---------- Equipo (administradores con rol) ----------
+    // El primer miembro (dueño) se crea UNA sola vez desde /admin/setup (lote atómico admins + meta/setup).
+    // Después, solo un dueño puede agregar, cambiar de rol o quitar miembros (nunca a sí mismo).
     match /admins/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isAdmin()
+      allow get: if signedIn() && (request.auth.uid == uid || isStaff());
+      allow list: if hasRole(['dueno']);
+      allow create: if (hasRole(['dueno'])
+            && request.resource.data.keys().hasOnly(['email', 'role', 'createdAt'])
+            && validRole(request.resource.data.role))
         || (signedIn()
             && request.auth.uid == uid
             && !exists(/databases/$(database)/documents/meta/setup)
-            && getAfter(/databases/$(database)/documents/meta/setup).data.adminUid == uid);
-      allow update: if false;
-      allow delete: if isAdmin() && uid != request.auth.uid;
+            && getAfter(/databases/$(database)/documents/meta/setup).data.adminUid == uid
+            && request.resource.data.get('role', 'dueno') == 'dueno');
+      allow update: if hasRole(['dueno'])
+        && uid != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'updatedAt'])
+        && validRole(request.resource.data.role);
+      allow delete: if hasRole(['dueno']) && uid != request.auth.uid;
     }
 
     match /meta/setup {
@@ -89,10 +119,54 @@ service cloud.firestore {
     // El id del documento es el código del pedido (aleatorio, no adivinable): quien lo tiene puede verlo.
     match /orders/{code} {
       allow get: if true;
-      allow list: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow list: if isStaff() || (signedIn() && resource.data.userId == request.auth.uid);
       allow create: if validNewOrder(code);
-      allow update: if isAdmin() || validPaymentReport();
-      allow delete: if isAdmin();
+      allow update: if hasRole(['dueno', 'admin', 'vendedor']) || validPaymentReport();
+      allow delete: if hasRole(['dueno', 'admin']);
+    }
+
+    // ---------- Reclamos ----------
+    // Un reclamo por pedido: el id del documento es el código del pedido.
+    // Lo crea el cliente (con el código) cuando el pedido ya fue confirmado, enviado o entregado.
+    match /claims/{code} {
+      allow get: if true;
+      allow list: if hasRole(['dueno', 'admin', 'soporte'])
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if validNewClaim(code);
+      allow update: if hasRole(['dueno', 'admin', 'soporte']) && validClaimUpdate();
+      allow delete: if hasRole(['dueno']);
+    }
+
+    function validNewClaim(code) {
+      let d = request.resource.data;
+      let o = get(/databases/$(database)/documents/orders/$(code)).data;
+      return d.keys().hasOnly(['orderCode', 'userId', 'customer', 'type', 'description', 'photoUrl',
+                               'status', 'history', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['orderCode', 'userId', 'customer', 'type', 'description',
+                            'status', 'history', 'createdAt', 'updatedAt'])
+        && d.orderCode == code
+        && o.status in ['confirmado', 'enviado', 'entregado']
+        && d.customer == o.customer
+        && d.userId == o.userId
+        && d.type in ['no_llego', 'llego_mal', 'equivocado', 'incompleto', 'otro']
+        && str(d.description, 10, 1000)
+        && (d.get('photoUrl', null) == null
+            || (d.photoUrl is string && d.photoUrl.size() <= 500 && d.photoUrl.matches('^https://.+')))
+        && d.status == 'abierto'
+        && d.history is list && d.history.size() == 1
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function validClaimUpdate() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['status', 'history', 'assignedTo', 'updatedAt'])
+        && after.status in ['abierto', 'en_revision', 'resuelto', 'rechazado']
+        && optStr(after.get('assignedTo', null), 150)
+        && after.history is list
+        && after.history.size() == before.history.size() + 1
+        && after.updatedAt == request.time;
     }
 
     function validNewOrder(code) {

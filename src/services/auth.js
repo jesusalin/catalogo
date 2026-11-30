@@ -5,6 +5,7 @@ import {
   collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, where, query, writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../firebaseConfig';
+import { ROLE_IDS, normalizeRole } from '../lib/roles';
 
 export const register = async ({ name, email, password, phone }) => {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
@@ -64,39 +65,51 @@ export const updateMyProfile = async (user, { name, phone }) => {
   await updateProfile(user, { displayName: name.trim() });
 };
 
-// ---------------- Administradores ----------------
+// ---------------- Equipo (administradores con rol) ----------------
 
-export const checkIsAdmin = async (uid) => {
+/** Devuelve { role } si el usuario es parte del equipo, o null si no lo es. */
+export const getStaff = async (uid) => {
   try {
-    return (await getDoc(doc(db, 'admins', uid))).exists();
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists() ? { id: snap.id, ...snap.data(), role: normalizeRole(snap.data().role) } : null;
   } catch {
-    return false;
+    return null;
   }
 };
+
+export const checkIsAdmin = async (uid) => Boolean(await getStaff(uid));
 
 export const getSetupState = async () => {
   const snap = await getDoc(doc(db, 'meta', 'setup'));
   return snap.exists() ? snap.data() : null;
 };
 
-/** Convierte al usuario actual en el PRIMER administrador (solo funciona una vez; lo garantizan las reglas). */
+/** Convierte al usuario actual en el PRIMER miembro del equipo, como dueño (solo funciona una vez). */
 export const claimFirstAdmin = async (user) => {
   const batch = writeBatch(db);
-  batch.set(doc(db, 'admins', user.uid), { email: user.email, createdAt: serverTimestamp() });
+  batch.set(doc(db, 'admins', user.uid), { email: user.email, role: 'dueno', createdAt: serverTimestamp() });
   batch.set(doc(db, 'meta', 'setup'), { adminUid: user.uid, createdAt: serverTimestamp() });
   await batch.commit();
 };
 
 export const listAdmins = async () => {
   const snap = await getDocs(collection(db, 'admins'));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data(), role: normalizeRole(d.data().role) }));
 };
 
-export const addAdminByEmail = async (email) => {
+export const addAdminByEmail = async (email, role = 'admin') => {
+  if (!ROLE_IDS.includes(role)) throw new Error('Rol no válido.');
   const snap = await getDocs(query(collection(db, 'users'), where('email', '==', email.trim().toLowerCase())));
   if (snap.empty) throw new Error('No hay una cuenta registrada con ese correo. Pídele que se registre primero.');
   const target = snap.docs[0];
-  await setDoc(doc(db, 'admins', target.id), { email: target.data().email, createdAt: serverTimestamp() });
+  const existing = await getDoc(doc(db, 'admins', target.id));
+  if (existing.exists()) throw new Error('Esa persona ya es parte del equipo. Cambia su rol en la lista.');
+  await setDoc(doc(db, 'admins', target.id), { email: target.data().email, role, createdAt: serverTimestamp() });
+};
+
+export const setAdminRole = async (uid, role) => {
+  if (!ROLE_IDS.includes(role)) throw new Error('Rol no válido.');
+  await updateDoc(doc(db, 'admins', uid), { role, updatedAt: serverTimestamp() });
 };
 
 export const removeAdmin = (uid) => deleteDoc(doc(db, 'admins', uid));

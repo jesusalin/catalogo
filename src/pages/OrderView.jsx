@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Copy, MessageCircle, PackageSearch, Banknote, BadgeCheck } from 'lucide-react';
 import OrderTimeline from '../components/order/OrderTimeline';
 import OrderSummary from '../components/order/OrderSummary';
+import ClaimBox from '../components/order/ClaimBox';
 import { EmptyState, ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { useToast } from '../context/ToastContext';
@@ -147,6 +148,8 @@ export default function OrderView() {
           </div>
           <div className="panel"><h3>Resumen</h3><OrderSummary order={order} /></div>
         </div>
+
+        <ClaimBox order={order} />
 
         <div className="center mt-4 gap-row">
           <Link to="/catalogo" className="btn btn-outline">Seguir comprando</Link>

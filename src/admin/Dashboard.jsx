@@ -29,7 +29,7 @@ function SalesChart({ series }) {
 }
 
 export default function Dashboard() {
-  const { profile } = useAuth();
+  const { profile, can } = useAuth();
   const { data, loading, error, reload } = useAsync(async () => {
     const [orders, products] = await Promise.all([listAllOrders(), listAllProducts()]);
     return { orders, products };
@@ -103,12 +103,12 @@ export default function Dashboard() {
           <p className="muted">Resumen de tu tienda.</p>
         </div>
         <div className="gap-row">
-          <Link to="/admin/productos/nuevo" className="btn btn-gold">+ Nuevo producto</Link>
+          {can('catalog.manage') && <Link to="/admin/productos/nuevo" className="btn btn-gold">+ Nuevo producto</Link>}
           <Link to="/admin/pedidos" className="btn btn-outline">Ver pedidos</Link>
         </div>
       </div>
 
-      {stats.products === 0 && (
+      {stats.products === 0 && can('seed.run') && (
         <div className="alert alert-info">
           <Database size={18} /> Tu catálogo está vacío. <Link to="/admin/datos"><strong>Carga los datos de ejemplo</strong></Link> para empezar en un clic.
         </div>

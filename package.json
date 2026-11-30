@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:server": "vite --config test/vite.e2e.config.js --mode e2e",
-    "test:e2e": "node test/e2e.mjs"
+    "test:e2e": "node test/e2e.mjs",
+    "seed:users": "node scripts/seed-users.mjs"
   },
   "dependencies": {
     "firebase": "10.14.1",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "4.3.4",
+    "firebase-admin": "^14.5.1",
     "vite": "5.4.11"
   }
 }

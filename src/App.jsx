@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import Layout from './components/layout/Layout';
-import { RequireAdmin, RequireAuth } from './components/RouteGuards';
+import { RequireAdmin, RequireAuth, RequirePerm } from './components/RouteGuards';
 import { Spinner } from './components/ui/Feedback';
 import Home from './pages/Home';
 import Catalog from './pages/Catalog';
@@ -26,6 +26,8 @@ const Orders = lazy(() => import('./admin/Orders'));
 const OrderDetail = lazy(() => import('./admin/OrderDetail'));
 const Admins = lazy(() => import('./admin/Admins'));
 const SeedData = lazy(() => import('./admin/SeedData'));
+const Claims = lazy(() => import('./admin/Claims'));
+const ClaimDetail = lazy(() => import('./admin/ClaimDetail'));
 const Setup = lazy(() => import('./admin/Setup'));
 
 export default function App() {
@@ -54,15 +56,17 @@ export default function App() {
 
         <Route path="admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<Dashboard />} />
-          <Route path="productos" element={<Products />} />
-          <Route path="productos/nuevo" element={<ProductForm />} />
-          <Route path="productos/:id" element={<ProductForm />} />
-          <Route path="categorias" element={<Categories />} />
-          <Route path="tallas" element={<Sizes />} />
-          <Route path="pedidos" element={<Orders />} />
-          <Route path="pedidos/:code" element={<OrderDetail />} />
-          <Route path="administradores" element={<Admins />} />
-          <Route path="datos" element={<SeedData />} />
+          <Route path="productos" element={<RequirePerm perm="catalog.manage"><Products /></RequirePerm>} />
+          <Route path="productos/nuevo" element={<RequirePerm perm="catalog.manage"><ProductForm /></RequirePerm>} />
+          <Route path="productos/:id" element={<RequirePerm perm="catalog.manage"><ProductForm /></RequirePerm>} />
+          <Route path="categorias" element={<RequirePerm perm="catalog.manage"><Categories /></RequirePerm>} />
+          <Route path="tallas" element={<RequirePerm perm="catalog.manage"><Sizes /></RequirePerm>} />
+          <Route path="pedidos" element={<RequirePerm perm="orders.view"><Orders /></RequirePerm>} />
+          <Route path="pedidos/:code" element={<RequirePerm perm="orders.view"><OrderDetail /></RequirePerm>} />
+          <Route path="reclamos" element={<RequirePerm perm="claims.manage"><Claims /></RequirePerm>} />
+          <Route path="reclamos/:code" element={<RequirePerm perm="claims.manage"><ClaimDetail /></RequirePerm>} />
+          <Route path="administradores" element={<RequirePerm perm="staff.manage"><Admins /></RequirePerm>} />
+          <Route path="datos" element={<RequirePerm perm="seed.run"><SeedData /></RequirePerm>} />
         </Route>
       </Routes>
     </Suspense>

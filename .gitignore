@@ -4,3 +4,7 @@ dist
 .env.local
 .firebase
 *.log
+
+# Clave de servicio de Firebase Admin (nunca subirla)
+scripts/serviceAccountKey.json
+*-firebase-adminsdk-*.json

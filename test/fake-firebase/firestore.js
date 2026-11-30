@@ -54,7 +54,13 @@ const snap = (ref, data) => ({ id: ref.id, ref, exists: () => data != null, data
 
 // ---------- réplica de las reglas ----------
 const auth = () => (state.currentUid ? state.users[state.currentUid] : null);
-const isAdmin = (docs = state.docs) => !!auth() && !!docs[`admins/${auth().uid}`];
+const staffRole = (docs = state.docs) => {
+  const d = auth() && docs[`admins/${auth().uid}`];
+  return d ? (de(d).role ?? 'dueno') : null;
+};
+const isAdmin = (docs = state.docs) => !!staffRole(docs); // = pertenece al equipo
+const hasRole = (roles, docs = state.docs) => roles.includes(staffRole(docs));
+const ROLES = ['dueno', 'admin', 'vendedor', 'soporte'];
 const str = (v, min, max) => typeof v === 'string' && v.length >= min && v.length <= max;
 const optStr = (v, max) => v == null || (typeof v === 'string' && v.length <= max);
 const isInt = (v) => Number.isInteger(v);
@@ -87,6 +93,28 @@ const validNewOrder = (id, d, raw) => {
   if (!ok) console.warn('[fake-rules] pedido inválido', d);
   return ok;
 };
+const validNewClaim = (id, d, raw) => {
+  const o = read(`orders/${id}`);
+  const ok = !!o
+    && keysOnly(d, ['orderCode', 'userId', 'customer', 'type', 'description', 'photoUrl', 'status', 'history', 'createdAt', 'updatedAt'])
+    && d.orderCode === id
+    && ['confirmado', 'enviado', 'entregado'].includes(o.status)
+    && JSON.stringify(ser(d.customer)) === JSON.stringify(ser(o.customer))
+    && (d.userId ?? null) === (o.userId ?? null)
+    && ['no_llego', 'llego_mal', 'equivocado', 'incompleto', 'otro'].includes(d.type)
+    && str(d.description, 10, 1000)
+    && (d.photoUrl == null || (typeof d.photoUrl === 'string' && d.photoUrl.length <= 500 && /^https:\/\/.+/.test(d.photoUrl)))
+    && d.status === 'abierto' && Array.isArray(d.history) && d.history.length === 1
+    && isServerTs(raw.createdAt) && isServerTs(raw.updatedAt);
+  if (!ok) console.warn('[fake-rules] reclamo inválido', d);
+  return ok;
+};
+const validClaimUpdate = (before, after, raw) =>
+  keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['status', 'history', 'assignedTo', 'updatedAt'])
+  && ['abierto', 'en_revision', 'resuelto', 'rechazado'].includes(after.status)
+  && optStr(after.assignedTo ?? null, 150)
+  && Array.isArray(after.history) && after.history.length === before.history.length + 1
+  && isServerTs(raw.updatedAt);
 const validPaymentReport = (before, after, raw) => before.status === 'pendiente'
   && before.paymentMethod !== 'contraentrega'
   && keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['operationNumber', 'status', 'history', 'updatedAt'])
@@ -97,9 +125,14 @@ const validPaymentReport = (before, after, raw) => before.status === 'pendiente'
 /** Evalúa una escritura. before/after = datos; raw = datos sin resolver timestamps; afterDocs = estado tras el lote. */
 const canWrite = (op, ref, before, after, raw, beforeDocs, afterDocs) => {
   const u = auth();
-  const admin = isAdmin(beforeDocs);
+  const owner = hasRole(['dueno'], beforeDocs);
+  const catalog = hasRole(['dueno', 'admin'], beforeDocs);
   switch (ref.col) {
-    case 'categories': case 'sizes': case 'products': return admin;
+    case 'categories': case 'sizes': return catalog;
+    case 'products':
+      if (catalog) return true;
+      return op === 'update' && hasRole(['vendedor'], beforeDocs) && !!before
+        && keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['stock', 'totalStock', 'soldCount', 'updatedAt']);
     case 'users':
       if (op === 'delete' || !u || u.uid !== ref.id) return false;
       if (!before) {
@@ -109,17 +142,26 @@ const canWrite = (op, ref, before, after, raw, beforeDocs, afterDocs) => {
       return keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['name', 'phone'])
         && str(after.name, 2, 80) && optStr(after.phone, 20);
     case 'admins':
-      if (op === 'delete') return admin && ref.id !== u?.uid;
-      if (before) return false;
-      return admin || (!!u && u.uid === ref.id && !beforeDocs['meta/setup'] && afterDocs['meta/setup']?.adminUid === ref.id);
+      if (op === 'delete') return owner && ref.id !== u?.uid;
+      if (before) {
+        return owner && ref.id !== u?.uid && ROLES.includes(after.role)
+          && keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['role', 'updatedAt']);
+      }
+      return (owner && keysOnly(after, ['email', 'role', 'createdAt']) && ROLES.includes(after.role))
+        || (!!u && u.uid === ref.id && !beforeDocs['meta/setup'] && afterDocs['meta/setup']?.adminUid === ref.id
+          && (after.role ?? 'dueno') === 'dueno');
     case 'meta':
       if (ref.id !== 'setup' || before || op === 'delete') return false;
       return !!u && keysOnly(after, ['adminUid', 'createdAt']) && after.adminUid === u.uid
         && isServerTs(raw.createdAt) && !!afterDocs[`admins/${u.uid}`];
     case 'orders':
-      if (op === 'delete') return admin;
+      if (op === 'delete') return catalog;
       if (!before) return validNewOrder(ref.id, after, raw);
-      return admin || validPaymentReport(before, after, raw);
+      return hasRole(['dueno', 'admin', 'vendedor'], beforeDocs) || validPaymentReport(before, after, raw);
+    case 'claims':
+      if (op === 'delete') return owner;
+      if (!before) return validNewClaim(ref.id, after, raw);
+      return hasRole(['dueno', 'admin', 'soporte'], beforeDocs) && validClaimUpdate(before, after, raw);
     default: return false;
   }
 };
@@ -127,8 +169,9 @@ const canGet = (ref, data) => {
   const u = auth();
   switch (ref.col) {
     case 'products': return data == null || data.active === true || isAdmin();
-    case 'users': case 'admins': return !!u && (u.uid === ref.id || isAdmin());
-    case 'categories': case 'sizes': case 'meta': case 'orders': return true;
+    case 'users': return !!u && (u.uid === ref.id || hasRole(['dueno', 'admin']));
+    case 'admins': return !!u && (u.uid === ref.id || isAdmin());
+    case 'categories': case 'sizes': case 'meta': case 'orders': case 'claims': return true;
     default: return false;
   }
 };
@@ -138,8 +181,10 @@ const canList = (path, constraints) => {
   switch (path) {
     case 'categories': case 'sizes': return true;
     case 'products': return isAdmin() || eq('active', true);
-    case 'users': case 'admins': return isAdmin();
+    case 'users': return hasRole(['dueno', 'admin']);
+    case 'admins': return hasRole(['dueno']);
     case 'orders': return isAdmin() || (!!u && eq('userId', u.uid));
+    case 'claims': return hasRole(['dueno', 'admin', 'soporte']) || (!!u && eq('userId', u.uid));
     default: return false;
   }
 };

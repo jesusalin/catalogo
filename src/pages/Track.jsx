@@ -69,6 +69,9 @@ export default function Track() {
                   ))}
                 </ul>
                 <Link to={`/pedido/${order.code}`} className="btn btn-outline btn-block mt-2">Ver pedido y pagar</Link>
+                {['confirmado', 'enviado', 'entregado'].includes(order.status) && (
+                  <Link to={`/pedido/${order.code}#reclamo`} className="btn btn-dark btn-block mt-2">¿Problemas con tu pedido? Reportar</Link>
+                )}
               </div>
             </>
           )}

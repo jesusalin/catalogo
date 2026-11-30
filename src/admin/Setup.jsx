@@ -57,14 +57,14 @@ export default function Setup() {
             <>
               <ShieldAlert size={48} className="text-danger" />
               <h1>Acceso restringido</h1>
-              <p className="muted">Tu cuenta (<strong>{user.email}</strong>) no es administradora. Pide a un administrador que te agregue desde <em>Administradores</em>.</p>
+              <p className="muted">Tu cuenta (<strong>{user.email}</strong>) no es administradora. Pide al dueño de la tienda que te agregue desde <em>Equipo y roles</em>.</p>
               <Link to="/" className="btn btn-outline">Volver a la tienda</Link>
             </>
           ) : (
             <>
               <Crown size={52} className="gold" />
               <h1>Configuración inicial</h1>
-              <p>Aún no hay administrador. Conviértete en el <strong>primer administrador</strong> con la cuenta <strong>{user.email}</strong>.</p>
+              <p>Aún no hay administrador. Conviértete en el <strong>primer administrador (Dueño)</strong> con la cuenta <strong>{user.email}</strong>.</p>
               <p className="muted small">Solo se puede hacer una vez. Después podrás agregar más administradores desde el panel.</p>
               <button type="button" className="btn btn-gold btn-lg btn-shine" onClick={claim} disabled={busy}>
                 {busy ? 'Configurando...' : 'Convertirme en administrador'}

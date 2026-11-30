@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Map, MessageCircle, Printer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, LifeBuoy, Map, MessageCircle, Printer } from 'lucide-react';
 import OrderSummary from '../components/order/OrderSummary';
 import { ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
+import { claimStatusLabel, claimStatusTone, getClaim } from '../services/claims';
 import { changeOrderStatus, getOrder } from '../services/orders';
 import { getProductsFresh } from '../services/catalog';
 import { formatDateTime, moneyCents, unitPriceCents } from '../lib/format';
@@ -25,27 +27,31 @@ const ACTION_LABEL = {
 export default function OrderDetail() {
   const { code } = useParams();
   const toast = useToast();
+  const { can } = useAuth();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   const { data, loading, error, reload } = useAsync(async () => {
     const order = await getOrder(code);
     if (!order) return { order: null };
-    const products = await getProductsFresh(order.items.map((i) => i.productId));
+    const [products, claim] = await Promise.all([
+      getProductsFresh(order.items.map((i) => i.productId)),
+      getClaim(order.code).catch(() => null),
+    ]);
     // Advierte si el precio pagado no coincide con el del catálogo (posible manipulación del navegador).
     const priceWarnings = order.items
       .filter((i) => products.has(i.productId) && unitPriceCents(products.get(i.productId)) !== i.priceCents)
       .map((i) => `${i.name}: pedido a ${moneyCents(i.priceCents)}, catálogo actual ${moneyCents(unitPriceCents(products.get(i.productId)))}`);
     const recomputed = order.items.reduce((s, i) => s + i.priceCents * i.qty, 0);
     if (recomputed !== order.subtotalCents) priceWarnings.push(`El subtotal guardado (${moneyCents(order.subtotalCents)}) no coincide con la suma de las prendas (${moneyCents(recomputed)}).`);
-    return { order, priceWarnings };
+    return { order, priceWarnings, claim };
   }, [code]);
 
   if (loading && !data) return <Spinner />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data.order) return <ErrorState message="Pedido no encontrado." />;
-  const { order, priceWarnings } = data;
-  const next = TRANSITIONS[order.status] ?? [];
+  const { order, priceWarnings, claim } = data;
+  const next = can('orders.manage') ? (TRANSITIONS[order.status] ?? []) : [];
 
   const change = async (status) => {
     if (status === 'cancelado' && !window.confirm('¿Cancelar este pedido? Si ya se descontó el stock, se devolverá.')) return;
@@ -77,6 +83,14 @@ export default function OrderDetail() {
           <button type="button" className="btn btn-outline" onClick={() => window.print()}><Printer size={16} /> Imprimir</button>
         </div>
       </div>
+
+      {claim && (
+        <div className="alert alert-info no-print">
+          <LifeBuoy size={18} /> Este pedido tiene un reclamo{' '}
+          <span className={`status status-${claimStatusTone(claim.status)}`}>{claimStatusLabel(claim.status)}</span>
+          {can('claims.manage') && <> · <Link to={`/admin/reclamos/${order.code}`}>Ver reclamo</Link></>}
+        </div>
+      )}
 
       {priceWarnings.length > 0 && (
         <div className="alert alert-warning no-print">
