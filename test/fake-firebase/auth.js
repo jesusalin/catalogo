@@ -3,7 +3,9 @@ import { state, persist, delay, fbError } from './store';
 const listeners = new Set();
 const toUser = (rec) => rec && ({
   uid: rec.uid, email: rec.email, displayName: rec.displayName || null,
+  emailVerified: !!rec.emailVerified,
   metadata: { creationTime: new Date(rec.createdAt).toUTCString() },
+  reload: async () => {},
   getIdToken: async () => 'fake-token',
 });
 const auth = { currentUser: toUser(state.users[state.currentUid]) };
@@ -47,3 +49,5 @@ export const updateProfile = async (user, { displayName }) => {
   user.displayName = displayName;
 };
 export const sendPasswordResetEmail = async () => { await delay(); };
+
+export const sendEmailVerification = async () => { await delay(); };

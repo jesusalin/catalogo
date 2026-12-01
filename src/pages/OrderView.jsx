@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { Copy, MessageCircle, PackageSearch, Banknote, BadgeCheck } from 'lucide-react';
 import OrderTimeline from '../components/order/OrderTimeline';
 import OrderSummary from '../components/order/OrderSummary';
@@ -7,7 +7,7 @@ import ClaimBox from '../components/order/ClaimBox';
 import { EmptyState, ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { useToast } from '../context/ToastContext';
-import { getOrder, reportPayment } from '../services/orders';
+import { checkOrderStock, getOrderFull, reportPayment } from '../services/orders';
 import { moneyCents } from '../lib/format';
 import { statusLabel, statusTone, paymentLabel } from '../lib/orderStatus';
 import { waPedido } from '../lib/whatsapp';
@@ -41,7 +41,14 @@ export default function OrderView() {
   const [params] = useSearchParams();
   const isNew = params.get('nuevo') === '1';
   const toast = useToast();
-  const { data: order, loading, error, reload } = useAsync(() => getOrder(code), [code]);
+  const location = useLocation();
+  const { data: order, loading, error, reload } = useAsync(() => getOrderFull(code), [code]);
+  const payable = order?.status === 'pendiente' && order?.paymentMethod !== 'contraentrega';
+  // Antes de pagar, revisa que siga habiendo stock (otro cliente pudo comprar la última unidad).
+  const { data: stockProblems } = useAsync(
+    () => (payable ? checkOrderStock(order) : Promise.resolve([])),
+    [order?.code, payable],
+  );
   const [op, setOp] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -52,7 +59,9 @@ export default function OrderView() {
   }
 
   const pay = STORE.payments;
-  const canReport = order.status === 'pendiente' && order.paymentMethod !== 'contraentrega';
+  const outOfStock = (stockProblems?.length ?? 0) > 0;
+  const canReport = payable && !outOfStock;
+  const firstName = (order.customer?.name || location.state?.firstName || '').split(' ')[0];
 
   const submitOp = async (e) => {
     e.preventDefault();
@@ -79,7 +88,7 @@ export default function OrderView() {
               <circle cx="55" cy="55" r="50" /><path d="M32 57 L48 72 L79 40" />
             </svg>
           )}
-          {isNew ? <><span className="script">¡Gracias, {order.customer.name.split(' ')[0]}!</span><h1>Recibimos tu pedido</h1></> : <h1>Tu pedido</h1>}
+          {isNew ? <><span className="script">¡Gracias{firstName ? `, ${firstName}` : ''}!</span><h1>Recibimos tu pedido</h1></> : <h1>Tu pedido</h1>}
           <p className="muted">Guarda tu código para rastrearlo:</p>
           <div className="order-code">
             <span>{order.code}</span>
@@ -92,7 +101,16 @@ export default function OrderView() {
 
         <div className="order-grid">
           <div className="panel center">
-            {canReport ? (
+            {payable && outOfStock ? (
+              <>
+                <h3>Espera antes de pagar</h3>
+                <div className="alert alert-danger">
+                  Mientras tanto se agotó parte de tu pedido:
+                  <ul>{stockProblems.map((p) => <li key={`${p.productId}-${p.size}`}>{p.text}</li>)}</ul>
+                </div>
+                <p className="muted">No realices el pago todavía. Escríbenos por WhatsApp y te ofrecemos otra talla o un cambio.</p>
+              </>
+            ) : canReport ? (
               <>
                 <h3>Completa tu pago</h3>
                 <p className="muted small">Monto a pagar</p>

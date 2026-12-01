@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { ShieldCheck, Trash2 } from 'lucide-react';
 import { ErrorState, Spinner } from '../components/ui/Feedback';
+import Pager from '../components/ui/Pager';
+import { usePaged } from '../hooks/usePaged';
 import { useAsync } from '../hooks/useAsync';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -19,6 +21,7 @@ export default function Admins() {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('vendedor');
   const [busy, setBusy] = useState(false);
+  const usersPaged = usePaged(data?.users ?? [], 20);
 
   const add = async (e) => {
     e.preventDefault();
@@ -100,7 +103,7 @@ export default function Admins() {
             <table className="table">
               <thead><tr><th>Nombre</th><th>Correo</th><th>Celular</th><th>Registro</th></tr></thead>
               <tbody>
-                {data.users.map((u) => (
+                {usersPaged.pageItems.map((u) => (
                   <tr key={u.id}>
                     <td>{u.name} {roleById.has(u.id) && <span className={`status status-${roleTone(roleById.get(u.id))}`}>{roleLabel(roleById.get(u.id))}</span>}</td>
                     <td>{u.email}</td>
@@ -111,6 +114,7 @@ export default function Admins() {
               </tbody>
             </table>
           </div>
+          <Pager {...usersPaged} />
         </div>
       </div>
     </>

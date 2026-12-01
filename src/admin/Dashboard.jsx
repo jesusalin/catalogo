@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, Clock, DollarSign, PackageOpen, Receipt, Shirt, TrendingUp, Database } from 'lucide-react';
 import { ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
-import { listAllOrders } from '../services/orders';
+import { listAllOrdersFull } from '../services/orders';
 import { listAllProducts } from '../services/catalog';
 import { formatDate, moneyCents, toDate } from '../lib/format';
 import { SALE_STATUSES, statusLabel, statusTone } from '../lib/orderStatus';
@@ -31,7 +31,7 @@ function SalesChart({ series }) {
 export default function Dashboard() {
   const { profile, can } = useAuth();
   const { data, loading, error, reload } = useAsync(async () => {
-    const [orders, products] = await Promise.all([listAllOrders(), listAllProducts()]);
+    const [orders, products] = await Promise.all([listAllOrdersFull(), listAllProducts()]);
     return { orders, products };
   }, []);
 
@@ -153,7 +153,7 @@ export default function Dashboard() {
                   {stats.latest.map((o) => (
                     <tr key={o.id}>
                       <td><Link to={`/admin/pedidos/${o.code}`} className="mono">{o.code}</Link></td>
-                      <td>{o.customer.name}</td>
+                      <td>{o.customer?.name ?? '—'}</td>
                       <td>{formatDate(o.createdAt)}</td>
                       <td>{moneyCents(o.totalCents)}</td>
                       <td><span className={`status status-${statusTone(o.status)}`}>{statusLabel(o.status)}</span></td>

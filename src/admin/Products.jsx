@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
 import SafeImage from '../components/ui/SafeImage';
+import Pager from '../components/ui/Pager';
+import { usePaged } from '../hooks/usePaged';
 import { ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { useToast } from '../context/ToastContext';
@@ -24,6 +26,7 @@ export default function Products() {
   const list = useMemo(() => (data?.products ?? [])
     .filter((p) => (!cat || p.categoryId === cat) && (!q || p.name.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => a.name.localeCompare(b.name)), [data, q, cat]);
+  const paged = usePaged(list, 20, `${q}|${cat}`);
 
   const toggle = async (p) => {
     setBusy(p.id);
@@ -65,7 +68,7 @@ export default function Products() {
           <table className="table">
             <thead><tr><th>Producto</th><th>Categoría</th><th>Precio</th><th>Stock por talla</th><th>Estado</th><th className="right">Acciones</th></tr></thead>
             <tbody>
-              {list.map((p) => (
+              {paged.pageItems.map((p) => (
                 <tr key={p.id} className={busy === p.id ? 'busy' : ''}>
                   <td>
                     <div className="cell-product">
@@ -107,6 +110,7 @@ export default function Products() {
             </tbody>
           </table>
         </div>
+        <Pager {...paged} />
       </div>
     </>
   );

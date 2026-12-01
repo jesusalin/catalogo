@@ -8,6 +8,9 @@ export class Timestamp {
 }
 const SERVER_TS = { __serverTimestamp: true };
 export const serverTimestamp = () => SERVER_TS;
+const DELETE_FIELD = { __deleteField: true };
+export const deleteField = () => DELETE_FIELD;
+const stripDeleted = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== DELETE_FIELD));
 
 // ---------- serialización ----------
 const ser = (v) => {
@@ -24,6 +27,7 @@ const de = (v) => {
 };
 const resolveTs = (v, now) => {
   if (v === SERVER_TS) return new Timestamp(now);
+  if (v === DELETE_FIELD) return v;
   if (Array.isArray(v)) return v.map((x) => resolveTs(x, now));
   if (v && typeof v === 'object' && !(v instanceof Timestamp)) {
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolveTs(x, now)]));
@@ -69,37 +73,43 @@ const changedKeys = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)]
   .filter((k) => JSON.stringify(ser(a[k])) !== JSON.stringify(ser(b[k])));
 const isServerTs = (raw) => raw === SERVER_TS;
 
-const validNewOrder = (id, d, raw) => {
-  const ok = keysOnly(d, ['code', 'userId', 'customer', 'shipping', 'notes', 'items', 'itemsCount', 'subtotalCents',
+const validContact = (c) => !!c && keysOnly(c, ['customer', 'shipping', 'notes', 'createdAt'])
+  && keysOnly(c.customer, ['name', 'email', 'phone'])
+  && str(c.customer.name, 2, 100) && str(c.customer.email, 5, 150) && str(c.customer.phone, 9, 20)
+  && keysOnly(c.shipping, ['address', 'reference'])
+  && str(c.shipping.address, 5, 200) && optStr(c.shipping.reference ?? null, 200)
+  && optStr(c.notes ?? null, 500);
+
+const validNewOrder = (id, d, raw, afterDocs) => {
+  const ok = keysOnly(d, ['code', 'userId', 'emailHash', 'shipping', 'items', 'productIds', 'itemsCount', 'subtotalCents',
     'totalCents', 'paymentMethod', 'operationNumber', 'status', 'history', 'stockApplied', 'createdAt', 'updatedAt'])
-    && ['code', 'userId', 'customer', 'shipping', 'items', 'itemsCount', 'subtotalCents', 'totalCents', 'paymentMethod',
+    && ['code', 'userId', 'emailHash', 'shipping', 'items', 'itemsCount', 'subtotalCents', 'totalCents', 'paymentMethod',
       'status', 'history', 'stockApplied', 'createdAt', 'updatedAt'].every((k) => k in d)
     && d.code === id && /^EK-[A-Z0-9]{8}$/.test(id)
     && (d.userId == null || (auth() && d.userId === auth().uid))
-    && keysOnly(d.customer, ['name', 'email', 'phone'])
-    && str(d.customer.name, 2, 100) && str(d.customer.email, 5, 150) && str(d.customer.phone, 9, 20)
-    && keysOnly(d.shipping, ['district', 'address', 'reference', 'costCents'])
-    && str(d.shipping.district, 2, 60) && str(d.shipping.address, 5, 200) && optStr(d.shipping.reference, 200)
-    && isInt(d.shipping.costCents) && d.shipping.costCents >= 0
-    && optStr(d.notes ?? null, 500)
+    && typeof d.emailHash === 'string' && /^[a-f0-9]{64}$/.test(d.emailHash)
+    && keysOnly(d.shipping, ['district', 'costCents'])
+    && str(d.shipping.district, 2, 60)
+    && d.shipping.costCents === 500
     && Array.isArray(d.items) && d.items.length >= 1 && d.items.length <= 30
+    && (d.productIds == null || (Array.isArray(d.productIds) && d.productIds.length >= 1 && d.productIds.length <= 30))
     && isInt(d.itemsCount) && d.itemsCount >= 1 && d.itemsCount <= 300
     && isInt(d.subtotalCents) && d.subtotalCents > 0 && isInt(d.totalCents)
     && d.totalCents === d.subtotalCents + d.shipping.costCents
     && ['yape', 'plin', 'transferencia', 'contraentrega'].includes(d.paymentMethod)
     && (d.operationNumber ?? null) === null && d.status === 'pendiente' && d.stockApplied === false
     && Array.isArray(d.history) && d.history.length === 1
-    && isServerTs(raw.createdAt) && isServerTs(raw.updatedAt);
+    && isServerTs(raw.createdAt) && isServerTs(raw.updatedAt)
+    && !!afterDocs[`orderContacts/${id}`];
   if (!ok) console.warn('[fake-rules] pedido inválido', d);
   return ok;
 };
 const validNewClaim = (id, d, raw) => {
   const o = read(`orders/${id}`);
   const ok = !!o
-    && keysOnly(d, ['orderCode', 'userId', 'customer', 'type', 'description', 'photoUrl', 'status', 'history', 'createdAt', 'updatedAt'])
+    && keysOnly(d, ['orderCode', 'userId', 'type', 'description', 'photoUrl', 'status', 'history', 'createdAt', 'updatedAt'])
     && d.orderCode === id
     && ['confirmado', 'enviado', 'entregado'].includes(o.status)
-    && JSON.stringify(ser(d.customer)) === JSON.stringify(ser(o.customer))
     && (d.userId ?? null) === (o.userId ?? null)
     && ['no_llego', 'llego_mal', 'equivocado', 'incompleto', 'otro'].includes(d.type)
     && str(d.description, 10, 1000)
@@ -114,7 +124,44 @@ const validClaimUpdate = (before, after, raw) =>
   && ['abierto', 'en_revision', 'resuelto', 'rechazado'].includes(after.status)
   && optStr(after.assignedTo ?? null, 150)
   && Array.isArray(after.history) && after.history.length === before.history.length + 1
+  && after.history.length <= 60
   && isServerTs(raw.updatedAt);
+const validCustomerReply = (before, after, raw) => {
+  const last = after.history?.[after.history.length - 1];
+  return ['abierto', 'en_revision'].includes(before.status)
+    && keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['history', 'updatedAt'])
+    && Array.isArray(after.history) && after.history.length === before.history.length + 1 && after.history.length <= 40
+    && !!last && keysOnly(last, ['status', 'at', 'note', 'by']) && last.by === 'cliente'
+    && last.status === before.status && str(last.note, 2, 500)
+    && isServerTs(raw.updatedAt);
+};
+const MOVEMENT_TYPES = ['entrada', 'salida', 'ajuste', 'venta', 'cancelacion', 'edicion', 'alta'];
+const validMovement = (m, raw) => {
+  const ok = keysOnly(m, ['productId', 'productName', 'size', 'type', 'delta', 'before', 'after', 'reason', 'orderCode', 'byUid', 'byEmail', 'createdAt'])
+    && str(m.productId, 1, 120) && str(m.productName, 0, 120) && str(m.size, 1, 10)
+    && MOVEMENT_TYPES.includes(m.type)
+    && isInt(m.before) && isInt(m.after) && isInt(m.delta) && m.delta !== 0
+    && m.after === m.before + m.delta && m.after >= 0
+    && optStr(m.reason ?? null, 200)
+    && (m.orderCode == null || /^EK-[A-Z0-9]{8}$/.test(m.orderCode))
+    && m.byUid === auth()?.uid && isServerTs(raw.createdAt);
+  if (!ok) console.warn('[fake-rules] movimiento inválido', m);
+  return ok;
+};
+const validRating = (r) => isInt(r.rating) && r.rating >= 1 && r.rating <= 5 && optStr(r.comment ?? null, 500);
+const validNewReview = (id, d, raw) => {
+  const o = read(`orders/${d.orderCode}`);
+  const u = auth();
+  const ok = !!u && !!o
+    && keysOnly(d, ['productId', 'orderCode', 'userId', 'name', 'rating', 'comment', 'size', 'status', 'createdAt', 'updatedAt'])
+    && id === `${d.orderCode}_${d.productId}`
+    && d.userId === u.uid && o.userId === u.uid && o.status === 'entregado'
+    && Array.isArray(o.productIds) && o.productIds.includes(d.productId)
+    && str(d.name, 2, 60) && optStr(d.size ?? null, 10) && validRating(d)
+    && d.status === 'publicada' && isServerTs(raw.createdAt) && isServerTs(raw.updatedAt);
+  if (!ok) console.warn('[fake-rules] reseña inválida', d);
+  return ok;
+};
 const validPaymentReport = (before, after, raw) => before.status === 'pendiente'
   && before.paymentMethod !== 'contraentrega'
   && keysOnly(Object.fromEntries(changedKeys(before, after).map((k) => [k, 1])), ['operationNumber', 'status', 'history', 'updatedAt'])
@@ -156,12 +203,29 @@ const canWrite = (op, ref, before, after, raw, beforeDocs, afterDocs) => {
         && isServerTs(raw.createdAt) && !!afterDocs[`admins/${u.uid}`];
     case 'orders':
       if (op === 'delete') return catalog;
-      if (!before) return validNewOrder(ref.id, after, raw);
+      if (!before) return validNewOrder(ref.id, after, raw, afterDocs);
       return hasRole(['dueno', 'admin', 'vendedor'], beforeDocs) || validPaymentReport(before, after, raw);
+    case 'orderContacts':
+      if (op !== 'create') return catalog;
+      return (!beforeDocs[`orders/${ref.id}`] && !!afterDocs[`orders/${ref.id}`] && validContact(after))
+        || (catalog && validContact(after));
+    case 'stockMovements':
+      if (op !== 'create') return false;
+      return validMovement(after, raw) && (catalog
+        || (hasRole(['vendedor'], beforeDocs) && ['venta', 'cancelacion'].includes(after.type) && typeof after.orderCode === 'string'));
+    case 'reviews': {
+      if (op === 'delete') return (!!u && before?.userId === u.uid) || catalog;
+      if (!before) return validNewReview(ref.id, after, raw);
+      const changed = Object.fromEntries(changedKeys(before, after).map((k) => [k, 1]));
+      return (!!u && before.userId === u.uid && keysOnly(changed, ['rating', 'comment', 'updatedAt']) && validRating(after) && isServerTs(raw.updatedAt))
+        || (hasRole(['dueno', 'admin', 'soporte'], beforeDocs) && keysOnly(changed, ['status', 'reply', 'repliedAt', 'repliedBy'])
+          && ['publicada', 'oculta'].includes(after.status) && optStr(after.reply ?? null, 500));
+    }
     case 'claims':
       if (op === 'delete') return owner;
       if (!before) return validNewClaim(ref.id, after, raw);
-      return hasRole(['dueno', 'admin', 'soporte'], beforeDocs) && validClaimUpdate(before, after, raw);
+      return (hasRole(['dueno', 'admin', 'soporte'], beforeDocs) && validClaimUpdate(before, after, raw))
+        || validCustomerReply(before, after, raw);
     default: return false;
   }
 };
@@ -171,6 +235,9 @@ const canGet = (ref, data) => {
     case 'products': return data == null || data.active === true || isAdmin();
     case 'users': return !!u && (u.uid === ref.id || hasRole(['dueno', 'admin']));
     case 'admins': return !!u && (u.uid === ref.id || isAdmin());
+    case 'orderContacts': return isAdmin() || (!!u && read(`orders/${ref.id}`)?.userId === u.uid);
+    case 'stockMovements': return hasRole(['dueno', 'admin', 'vendedor']);
+    case 'reviews': return data == null ? isAdmin() || !!u : (data.status === 'publicada' || isAdmin() || (!!u && data.userId === u.uid));
     case 'categories': case 'sizes': case 'meta': case 'orders': case 'claims': return true;
     default: return false;
   }
@@ -185,6 +252,9 @@ const canList = (path, constraints) => {
     case 'admins': return hasRole(['dueno']);
     case 'orders': return isAdmin() || (!!u && eq('userId', u.uid));
     case 'claims': return hasRole(['dueno', 'admin', 'soporte']) || (!!u && eq('userId', u.uid));
+    case 'orderContacts': return isAdmin();
+    case 'stockMovements': return hasRole(['dueno', 'admin', 'vendedor']);
+    case 'reviews': return isAdmin() || eq('status', 'publicada') || (!!u && eq('userId', u.uid));
     default: return false;
   }
 };
@@ -205,8 +275,9 @@ export const getDocs = async (q) => {
     .filter((p) => p.startsWith(`${q.path}/`) && p.split('/').length === 2)
     .map((p) => ({ ref: doc(null, q.path, p.split('/')[1]), data: read(p) }));
   constraints.filter((c) => c.kind === 'where').forEach((c) => {
-    if (c.op !== '==') throw new Error(`fake: operador ${c.op} no soportado`);
-    rows = rows.filter((r) => r.data[c.field] === c.value);
+    if (c.op === '==') rows = rows.filter((r) => r.data[c.field] === c.value);
+    else if (c.op === 'in') rows = rows.filter((r) => c.value.includes(r.data[c.field]));
+    else throw new Error(`fake: operador ${c.op} no soportado`);
   });
   const ob = constraints.find((c) => c.kind === 'orderBy');
   if (ob) {
@@ -232,8 +303,8 @@ const commitOps = (ops) => {
     if (op === 'update' && !prev) throw fbError('not-found', `No document to update: ${ref.path}`);
     let next = null;
     if (op === 'set') next = merge && prev ? { ...prev, ...resolveTs(data, now) } : resolveTs(data, now);
-    if (op === 'update') next = { ...prev, ...resolveTs(data, now) };
-    const raw = op === 'delete' ? {} : (merge || op === 'update') ? { ...(prev || {}), ...data } : data;
+    if (op === 'update') next = stripDeleted({ ...prev, ...resolveTs(data, now) });
+    const raw = op === 'delete' ? {} : (merge || op === 'update') ? stripDeleted({ ...(prev || {}), ...data }) : data;
     if (next) afterDocs[ref.path] = ser(next); else delete afterDocs[ref.path];
     checks.push({ op: op === 'delete' ? 'delete' : prev ? 'update' : 'create', ref, before: prev, after: next, raw });
   });

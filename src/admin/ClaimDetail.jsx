@@ -6,9 +6,9 @@ import { ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { getOrder } from '../services/orders';
+import { getOrderFull } from '../services/orders';
 import {
-  CLAIM_STATUS, claimStatusLabel, claimStatusTone, claimTypeLabel, getClaim, updateClaimStatus,
+  CLAIM_STATUS, awaitingTeam, claimStatusLabel, claimStatusTone, claimTypeLabel, getClaimFull, updateClaimStatus,
 } from '../services/claims';
 import { formatDateTime } from '../lib/format';
 import { statusLabel, statusTone } from '../lib/orderStatus';
@@ -29,9 +29,10 @@ export default function ClaimDetail() {
   const toast = useToast();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null); // último cambio, para avisar al cliente por WhatsApp
 
   const { data, loading, error, reload } = useAsync(async () => {
-    const [claim, order] = await Promise.all([getClaim(code), getOrder(code)]);
+    const [claim, order] = await Promise.all([getClaimFull(code), getOrderFull(code)]);
     return { claim, order };
   }, [code]);
 
@@ -39,6 +40,7 @@ export default function ClaimDetail() {
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data.claim) return <ErrorState message="Reclamo no encontrado." />;
   const { claim, order } = data;
+  const customer = claim.customer ?? { name: 'Cliente', email: '', phone: '' };
   const actions = Object.keys(CLAIM_STATUS).filter((s) => s !== claim.status);
 
   const change = async (status) => {
@@ -47,6 +49,7 @@ export default function ClaimDetail() {
     try {
       await updateClaimStatus(claim, status, note, user?.email);
       toast.success(`Reclamo actualizado a "${claimStatusLabel(status)}".`);
+      setNotice({ status, note: note.trim() });
       setNote('');
       await reload();
     } catch (e) {
@@ -56,7 +59,9 @@ export default function ClaimDetail() {
     }
   };
 
-  const msg = `Hola ${claim.customer.name.split(' ')[0]}, te escribimos de ${STORE.name} por tu reclamo del pedido ${claim.orderCode}.`;
+  const hello = `Hola ${customer.name.split(' ')[0]}, te escribimos de ${STORE.name} por tu reclamo del pedido ${claim.orderCode}.`;
+  const msg = hello;
+  const noticeMsg = notice && `${hello}\n\nEstado: ${claimStatusLabel(notice.status)}.${notice.note ? `\n${notice.note}` : ''}\n\nPuedes ver el detalle aquí: ${window.location.origin}/pedido/${claim.orderCode}#reclamo`;
 
   return (
     <>
@@ -69,6 +74,16 @@ export default function ClaimDetail() {
         <span className={`status status-${claimStatusTone(claim.status)} status-lg`}>{claimStatusLabel(claim.status)}</span>
       </div>
 
+      {notice && customer.phone && (
+        <div className="alert alert-info">
+          <MessageCircle size={18} /> Reclamo actualizado. ¿Avisar al cliente?{' '}
+          <a className="btn btn-whatsapp btn-sm" href={waToCustomer(customer.phone, noticeMsg)} target="_blank" rel="noopener noreferrer" onClick={() => setNotice(null)}>Enviar aviso por WhatsApp</a>
+        </div>
+      )}
+      {awaitingTeam(claim) && (
+        <div className="alert alert-warning">El cliente escribió un mensaje nuevo. Revisa el historial y respóndele.</div>
+      )}
+
       <div className="admin-grid wide-left">
         <div>
           <div className="panel">
@@ -78,8 +93,8 @@ export default function ClaimDetail() {
               <a href={claim.photoUrl} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm"><ExternalLink size={14} /> Ver foto del cliente</a>
             )}
             <div className="gap-row mt-2">
-              <a className="btn btn-whatsapp btn-sm" href={waToCustomer(claim.customer.phone, msg)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp al cliente</a>
-              <a className="btn btn-outline btn-sm" href={`mailto:${claim.customer.email}?subject=${encodeURIComponent(`Tu reclamo del pedido ${claim.orderCode}`)}`}>Correo: {claim.customer.email}</a>
+              <a className="btn btn-whatsapp btn-sm" href={waToCustomer(customer.phone, msg)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp al cliente</a>
+              <a className="btn btn-outline btn-sm" href={`mailto:${customer.email}?subject=${encodeURIComponent(`Tu reclamo del pedido ${claim.orderCode}`)}`}>Correo: {customer.email}</a>
             </div>
           </div>
           {order && (

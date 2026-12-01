@@ -1,7 +1,5 @@
 {
   "projects": {
     "default": "catalogo-de-ropa-web"
-  },
-  "targets": {},
-  "etags": {}
+  }
 }

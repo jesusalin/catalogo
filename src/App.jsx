@@ -28,6 +28,9 @@ const Admins = lazy(() => import('./admin/Admins'));
 const SeedData = lazy(() => import('./admin/SeedData'));
 const Claims = lazy(() => import('./admin/Claims'));
 const ClaimDetail = lazy(() => import('./admin/ClaimDetail'));
+const Reports = lazy(() => import('./admin/Reports'));
+const Inventory = lazy(() => import('./admin/Inventory'));
+const ReviewsAdmin = lazy(() => import('./admin/Reviews'));
 const Setup = lazy(() => import('./admin/Setup'));
 
 export default function App() {
@@ -65,6 +68,9 @@ export default function App() {
           <Route path="pedidos/:code" element={<RequirePerm perm="orders.view"><OrderDetail /></RequirePerm>} />
           <Route path="reclamos" element={<RequirePerm perm="claims.manage"><Claims /></RequirePerm>} />
           <Route path="reclamos/:code" element={<RequirePerm perm="claims.manage"><ClaimDetail /></RequirePerm>} />
+          <Route path="inventario" element={<RequirePerm perm="inventory.view"><Inventory /></RequirePerm>} />
+          <Route path="resenas" element={<RequirePerm perm="reviews.manage"><ReviewsAdmin /></RequirePerm>} />
+          <Route path="reportes" element={<RequirePerm perm="reports.view"><Reports /></RequirePerm>} />
           <Route path="administradores" element={<RequirePerm perm="staff.manage"><Admins /></RequirePerm>} />
           <Route path="datos" element={<RequirePerm perm="seed.run"><SeedData /></RequirePerm>} />
         </Route>

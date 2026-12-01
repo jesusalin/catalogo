@@ -1,14 +1,29 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Database } from 'lucide-react';
+import { CheckCircle2, Database, ShieldCheck } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { runSeeder } from '../services/seeder';
 import { SEED_CATEGORIES, SEED_PRODUCTS, SEED_SIZES } from '../services/seedData';
 import { friendlyError } from '../lib/errors';
+import { migrateLegacyOrders } from '../services/orders';
 
 export default function SeedData() {
   const toast = useToast();
   const [state, setState] = useState({ running: false, done: null, progress: 0 });
+  const [migrating, setMigrating] = useState(false);
+
+  const migrate = async () => {
+    if (!window.confirm('Se moverán los datos personales (nombre, correo, celular, dirección y notas) de los pedidos antiguos a la colección protegida. ¿Continuar?')) return;
+    setMigrating(true);
+    try {
+      const n = await migrateLegacyOrders();
+      toast.success(n ? `Listo: ${n} pedido(s) antiguo(s) protegidos.` : 'No hay pedidos antiguos por proteger. ✅');
+    } catch (e) {
+      toast.error(friendlyError(e));
+    } finally {
+      setMigrating(false);
+    }
+  };
 
   const run = async () => {
     if (!window.confirm(`Se crearán/actualizarán ${SEED_CATEGORIES.length} categorías, ${SEED_SIZES.length} tallas y ${SEED_PRODUCTS.length} productos de ejemplo. Tus productos propios no se tocan. ¿Continuar?`)) return;
@@ -46,6 +61,12 @@ export default function SeedData() {
             {' '}<Link to="/admin/productos">Ver productos</Link> · <Link to="/" target="_blank">Ver tienda</Link>
           </div>
         )}
+      </div>
+      <div className="panel narrow-panel">
+        <ShieldCheck size={40} className="gold" />
+        <h3>Proteger pedidos antiguos</h3>
+        <p className="muted">Los pedidos creados antes de esta versión guardaban los datos del cliente en el pedido público. Ejecútalo una vez después de publicar las reglas nuevas.</p>
+        <button type="button" className="btn btn-dark" onClick={migrate} disabled={migrating}>{migrating ? 'Protegiendo...' : 'Proteger pedidos antiguos'}</button>
       </div>
     </>
   );

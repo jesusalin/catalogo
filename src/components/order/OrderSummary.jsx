@@ -9,9 +9,18 @@ export default function OrderSummary({ order }) {
       <div className="order-meta">
         <div>
           <h4>Entrega</h4>
-          <p><strong>{order.customer.name}</strong> · {order.customer.phone}</p>
-          <p>{order.shipping.address}, {order.shipping.district}</p>
-          {order.shipping.reference && <p className="muted small">Ref.: {order.shipping.reference}</p>}
+          {order.customer ? (
+            <>
+              <p><strong>{order.customer.name}</strong> · {order.customer.phone}</p>
+              <p>{order.shipping.address}, {order.shipping.district}</p>
+              {order.shipping.reference && <p className="muted small">Ref.: {order.shipping.reference}</p>}
+            </>
+          ) : (
+            <>
+              <p>{order.shipping.district}</p>
+              <p className="muted small">🔒 Tus datos de contacto y dirección están protegidos. Inicia sesión con tu cuenta para verlos.</p>
+            </>
+          )}
         </div>
         <div>
           <h4>Pago</h4>

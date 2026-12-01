@@ -2,11 +2,14 @@ import {
   collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc,
 } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
+import { getOrderContact, listOrderContacts } from './orders';
+import { notifyClaimReply, notifyClaimUpdate, notifyNewClaim } from '../lib/notify';
 
 /*
  * Reclamos de pedidos. Un reclamo por pedido: el id del documento es el código del pedido.
  * Las reglas (firestore.rules → /claims) validan que el pedido exista y ya esté confirmado,
- * enviado o entregado, y que los datos del cliente sean los del pedido.
+ * enviado o entregado. El reclamo NO guarda datos personales: el equipo los lee de orderContacts.
+ * El cliente puede responder mientras el reclamo esté abierto o en revisión.
  */
 
 export const CLAIM_TYPES = [
@@ -55,7 +58,6 @@ export const createClaim = async (order, { type, description, photoUrl }) => {
   await setDoc(doc(db, 'claims', order.code), {
     orderCode: order.code,
     userId: order.userId ?? null,
-    customer: order.customer,
     type,
     description: text.slice(0, 1000),
     photoUrl: photo ? photo.slice(0, 500) : null,
@@ -64,11 +66,45 @@ export const createClaim = async (order, { type, description, photoUrl }) => {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  notifyNewClaim(order.code, claimTypeLabel(type));
 };
+
+/** Estados en los que el cliente todavía puede escribir. */
+export const CLAIM_OPEN_STATUSES = ['abierto', 'en_revision'];
+export const MAX_CLAIM_MESSAGES = 40;
+
+/** El cliente agrega un mensaje a su reclamo (sin cambiar el estado). */
+export const addClaimReply = async (claim, text) => {
+  const note = (text || '').trim();
+  if (note.length < 2) throw new Error('Escribe tu mensaje.');
+  if (!CLAIM_OPEN_STATUSES.includes(claim.status)) throw new Error('Este reclamo ya está cerrado. Escríbenos por WhatsApp.');
+  if (claim.history.length >= MAX_CLAIM_MESSAGES) throw new Error('El reclamo tiene demasiados mensajes. Continúa por WhatsApp.');
+  await updateDoc(doc(db, 'claims', claim.id), {
+    history: [...claim.history, { status: claim.status, at: Date.now(), note: note.slice(0, 500), by: 'cliente' }],
+    updatedAt: serverTimestamp(),
+  });
+  notifyClaimReply(claim.id);
+};
+
+/** ¿El último mensaje es del cliente? (para resaltarlo en el panel) */
+export const awaitingTeam = (claim) => claim.history?.[claim.history.length - 1]?.by === 'cliente'
+  && CLAIM_OPEN_STATUSES.includes(claim.status);
 
 export const listClaims = async (max = 500) => {
   const snap = await getDocs(query(collection(db, 'claims'), orderBy('createdAt', 'desc'), limit(max)));
   return snap.docs.map(withId);
+};
+
+/** Reclamos + nombre/celular del cliente (solo equipo). */
+export const listClaimsFull = async (max = 500) => {
+  const [claims, contacts] = await Promise.all([listClaims(max), listOrderContacts()]);
+  return claims.map((c) => ({ ...c, customer: contacts.get(c.id)?.customer ?? c.customer ?? null }));
+};
+
+/** Reclamo + datos del cliente (solo equipo). */
+export const getClaimFull = async (code) => {
+  const [claim, contact] = await Promise.all([getClaim(code), getOrderContact(code)]);
+  return claim ? { ...claim, customer: contact?.customer ?? claim.customer ?? null } : null;
 };
 
 /** Soporte / admin / dueño cambia el estado del reclamo y deja una respuesta (el cliente la ve). */
@@ -78,10 +114,11 @@ export const updateClaimStatus = async (claim, status, note, staffEmail) => {
   if ((status === 'resuelto' || status === 'rechazado') && !text) {
     throw new Error('Escribe una respuesta para el cliente antes de cerrar el reclamo.');
   }
-  await updateDoc(doc(db, 'claims', claim.code ?? claim.id), {
+  await updateDoc(doc(db, 'claims', claim.id), {
     status,
     assignedTo: staffEmail ?? null,
     history: [...claim.history, { status, at: Date.now(), note: text || null, by: staffEmail ?? 'equipo' }],
     updatedAt: serverTimestamp(),
   });
+  if (claim.customer?.email) notifyClaimUpdate(claim.customer.email, claim.id, claimStatusLabel(status), text);
 };

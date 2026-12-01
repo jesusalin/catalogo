@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { RefreshCw } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { ErrorState, Spinner } from '../components/ui/Feedback';
+import Pager from '../components/ui/Pager';
 import { useAsync } from '../hooks/useAsync';
-import { listAllOrders } from '../services/orders';
+import { usePaged } from '../hooks/usePaged';
+import { listAllOrdersFull } from '../services/orders';
+import { listAllProducts } from '../services/catalog';
 import { formatDateTime, moneyCents } from '../lib/format';
 import { STATUS, paymentLabel, statusLabel, statusTone } from '../lib/orderStatus';
 
@@ -11,14 +14,28 @@ export default function Orders() {
   const [params, setParams] = useSearchParams();
   const estado = params.get('estado') || '';
   const [q, setQ] = useState('');
-  const { data: orders, loading, error, reload } = useAsync(() => listAllOrders(), []);
+  const { data, loading, error, reload } = useAsync(async () => {
+    const [list, products] = await Promise.all([listAllOrdersFull(), listAllProducts()]);
+    return { list, products: new Map(products.map((p) => [p.id, p])) };
+  }, []);
+  const orders = data?.list ?? null;
+
+  // Pedidos sin pagar/confirmar cuyo stock ya no alcanza (para avisar al cliente antes de que pague).
+  const noStock = useMemo(() => {
+    const set = new Set();
+    (orders ?? []).filter((o) => ['pendiente', 'verificando'].includes(o.status)).forEach((o) => {
+      if (o.items.some((i) => Number(data.products.get(i.productId)?.stock?.[i.size] ?? 0) < i.qty)) set.add(o.code);
+    });
+    return set;
+  }, [orders, data]);
 
   const counts = useMemo(() => (orders ?? []).reduce((acc, o) => ({ ...acc, [o.status]: (acc[o.status] || 0) + 1 }), {}), [orders]);
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();
     return (orders ?? []).filter((o) => (!estado || o.status === estado)
-      && (!term || [o.code, o.customer.name, o.customer.email, o.customer.phone].some((v) => v?.toLowerCase().includes(term))));
+      && (!term || [o.code, o.customer?.name, o.customer?.email, o.customer?.phone].some((v) => v?.toLowerCase().includes(term))));
   }, [orders, estado, q]);
+  const paged = usePaged(list, 25, `${estado}|${q}`);
 
   if (loading && !orders) return <Spinner />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
@@ -45,11 +62,12 @@ export default function Orders() {
           <table className="table">
             <thead><tr><th>Código</th><th>Fecha</th><th>Cliente</th><th>Distrito</th><th>Pago</th><th>Total</th><th>Estado</th><th /></tr></thead>
             <tbody>
-              {list.map((o) => (
+              {paged.pageItems.map((o) => (
                 <tr key={o.id}>
-                  <td><Link to={`/admin/pedidos/${o.code}`} className="mono">{o.code}</Link><br /><small className="muted">{o.itemsCount} prenda(s)</small></td>
+                  <td><Link to={`/admin/pedidos/${o.code}`} className="mono">{o.code}</Link><br /><small className="muted">{o.itemsCount} prenda(s)</small>
+                    {noStock.has(o.code) && <><br /><span className="status status-danger"><AlertTriangle size={12} /> Sin stock suficiente</span></>}</td>
                   <td className="small">{formatDateTime(o.createdAt)}</td>
-                  <td>{o.customer.name}<br /><small className="muted">{o.customer.phone}</small></td>
+                  <td>{o.customer?.name ?? '—'}<br /><small className="muted">{o.customer?.phone}</small></td>
                   <td className="small">{o.shipping.district}</td>
                   <td className="small">{paymentLabel(o.paymentMethod)}{o.operationNumber && <><br /><span className="muted">Op. {o.operationNumber}</span></>}</td>
                   <td><strong>{moneyCents(o.totalCents)}</strong></td>
@@ -61,6 +79,7 @@ export default function Orders() {
             </tbody>
           </table>
         </div>
+        <Pager {...paged} />
       </div>
     </>
   );

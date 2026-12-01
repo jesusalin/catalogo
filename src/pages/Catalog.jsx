@@ -6,6 +6,7 @@ import ProductCard from '../components/product/ProductCard';
 import Reveal from '../components/ui/Reveal';
 import { EmptyState, EmptyStore, ErrorState, ProductGridSkeleton } from '../components/ui/Feedback';
 import { useCatalog } from '../hooks/useCatalog';
+import { usePageMeta } from '../hooks/usePageMeta';
 import { GENDERS } from '../config/store';
 import { hasSale } from '../lib/format';
 
@@ -27,6 +28,7 @@ export default function Catalog() {
   const [params, setParams] = useSearchParams();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState(PAGE);
+  usePageMeta({ title: 'Catálogo', description: 'Polos, poleras, jeans, casacas, vestidos y zapatillas. Delivery a todo Lima por S/ 5.' });
 
   const f = {
     q: params.get('q') || '',

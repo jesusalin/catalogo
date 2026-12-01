@@ -6,22 +6,22 @@ export const ROLES = {
   dueno: {
     label: 'Dueño',
     tone: 'gold',
-    description: 'Acceso total. Gestiona el equipo y sus roles.',
+    description: 'Acceso total: equipo y roles, reportes y todo lo demás.',
   },
   admin: {
     label: 'Administrador',
     tone: 'purple',
-    description: 'Catálogo (productos, categorías, tallas), pedidos y reclamos.',
+    description: 'Catálogo, inventario, pedidos, reclamos, reseñas y reportes.',
   },
   vendedor: {
     label: 'Vendedor',
     tone: 'info',
-    description: 'Ve los pedidos y cambia su estado (confirmar pago, enviar, entregar).',
+    description: 'Ve los pedidos y cambia su estado (confirmar pago, enviar, entregar). Consulta el kardex.',
   },
   soporte: {
     label: 'Soporte',
     tone: 'warning',
-    description: 'Atiende los reclamos de los clientes y puede ver los pedidos.',
+    description: 'Atiende reclamos, modera reseñas y puede ver los pedidos.',
   },
 };
 
@@ -36,6 +36,10 @@ const PERMISSIONS = {
   'claims.manage': ['dueno', 'admin', 'soporte'],
   'staff.manage': ['dueno'],
   'seed.run': ['dueno', 'admin'],
+  'reports.view': ['dueno', 'admin'],
+  'inventory.view': ['dueno', 'admin', 'vendedor'],
+  'inventory.manage': ['dueno', 'admin'],
+  'reviews.manage': ['dueno', 'admin', 'soporte'],
 };
 
 /** Los documentos antiguos de /admins no tienen rol: se consideran dueños. */

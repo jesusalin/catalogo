@@ -15,6 +15,11 @@
  *   3. npm run seed:users
  *
  * Se puede ejecutar varias veces: no duplica usuarios y vuelve a poner las contraseñas de abajo.
+ *
+ * Antes de usar la tienda en serio:
+ *   npm run seed:users -- --remove      → BORRA estas cuentas de demostración (Auth + users + admins)
+ *   SEED_PASSWORD=MiClaveSegura2026 npm run seed:users   → usa esa contraseña para todas las cuentas
+ *   (en Windows PowerShell:  $env:SEED_PASSWORD="MiClaveSegura2026"; npm run seed:users)
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +38,9 @@ const USERS = [
 ];
 
 const ROLES = ['dueno', 'admin', 'vendedor', 'soporte'];
+const REMOVE = process.argv.includes('--remove');
+const OVERRIDE_PASSWORD = process.env.SEED_PASSWORD || null;
+const WEAK = (p) => p.length < 10 || /^(admin|cliente|vendedor|soporte)\d*$/i.test(p);
 
 // ---------------- Conexión ----------------
 const keyPath = process.env.SERVICE_ACCOUNT
@@ -65,10 +73,11 @@ const upsertAuthUser = async ({ email, password, name }) => {
 
 const seedUser = async (u) => {
   if (u.role !== null && !ROLES.includes(u.role)) throw new Error(`Rol no válido para ${u.email}: ${u.role}`);
-  if (u.password.length < 6) throw new Error(`La contraseña de ${u.email} debe tener al menos 6 caracteres.`);
+  if ((OVERRIDE_PASSWORD || u.password).length < 6) throw new Error(`La contraseña de ${u.email} debe tener al menos 6 caracteres.`);
 
   const email = u.email.trim().toLowerCase();
-  const { uid, created } = await upsertAuthUser({ ...u, email });
+  const password = OVERRIDE_PASSWORD || u.password;
+  const { uid, created } = await upsertAuthUser({ ...u, email, password });
 
   // Perfil (users/{uid}): conserva la fecha de registro si ya existía.
   const userRef = db.doc(`users/${uid}`);
@@ -93,11 +102,32 @@ const seedUser = async (u) => {
     await adminRef.delete(); // un cliente no debe tener acceso al panel
   }
 
-  return { uid, email, role: u.role, created, password: u.password };
+  return { uid, email, role: u.role, created, password };
+};
+
+/** Borra las cuentas de demostración (Authentication + users + admins). meta/setup se conserva. */
+const removeUser = async (u) => {
+  const email = u.email.trim().toLowerCase();
+  try {
+    const existing = await auth.getUserByEmail(email);
+    await Promise.all([db.doc(`users/${existing.uid}`).delete(), db.doc(`admins/${existing.uid}`).delete()]);
+    await auth.deleteUser(existing.uid);
+    return { correo: email, estado: 'eliminado' };
+  } catch (e) {
+    if (e?.code === 'auth/user-not-found') return { correo: email, estado: 'no existía' };
+    throw e;
+  }
 };
 
 const main = async () => {
   console.log(`\nProyecto: ${serviceAccount.project_id}\n`);
+  if (REMOVE) {
+    const removed = [];
+    for (const u of USERS) removed.push(await removeUser(u));
+    console.table(removed);
+    console.log('\n✔ Cuentas de demostración eliminadas. Asegúrate de que otra cuenta tuya siga siendo Dueño.\n');
+    return;
+  }
   const results = [];
   for (const u of USERS) {
     results.push(await seedUser(u));
@@ -118,6 +148,11 @@ const main = async () => {
     estado: r.created ? 'creado' : 'actualizado',
   })));
   console.log('\n✔ Listo. Entra a /login con cualquiera de estas cuentas.\n');
+  if (results.some((r) => WEAK(r.password))) {
+    console.warn('⚠ Hay contraseñas de demostración débiles. Antes de usar la tienda con clientes reales:');
+    console.warn('  · cámbialas con SEED_PASSWORD=TuClaveSegura npm run seed:users, o');
+    console.warn('  · bórralas con npm run seed:users -- --remove\n');
+  }
 };
 
 main().catch((e) => {

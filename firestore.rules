@@ -116,7 +116,9 @@ service cloud.firestore {
     }
 
     // ---------- Pedidos ----------
-    // El id del documento es el código del pedido (aleatorio, no adivinable): quien lo tiene puede verlo.
+    // El id del documento es el código del pedido (aleatorio, no adivinable).
+    // El pedido público NO tiene datos personales (nombre, correo, celular, dirección, notas):
+    // esos van en /orderContacts/{code}. Para rastrear se usa emailHash (SHA-256 del correo).
     match /orders/{code} {
       allow get: if true;
       allow list: if isStaff() || (signedIn() && resource.data.userId == request.auth.uid);
@@ -125,28 +127,178 @@ service cloud.firestore {
       allow delete: if hasRole(['dueno', 'admin']);
     }
 
+    function validNewOrder(code) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['code', 'userId', 'emailHash', 'shipping', 'items', 'productIds', 'itemsCount',
+                               'subtotalCents', 'totalCents', 'paymentMethod', 'operationNumber',
+                               'status', 'history', 'stockApplied', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['code', 'userId', 'emailHash', 'shipping', 'items', 'itemsCount',
+                            'subtotalCents', 'totalCents', 'paymentMethod', 'status', 'history',
+                            'stockApplied', 'createdAt', 'updatedAt'])
+        && d.code == code
+        && code.matches('^EK-[A-Z0-9]{8}$')
+        && (d.userId == null || (signedIn() && d.userId == request.auth.uid))
+        && d.emailHash is string && d.emailHash.matches('^[a-f0-9]{64}$')
+        && d.shipping.keys().hasOnly(['district', 'costCents'])
+        && str(d.shipping.district, 2, 60)
+        // Delivery fijo de S/ 5.00 (debe coincidir con STORE.delivery.costCents en src/config/store.js).
+        && d.shipping.costCents == 500
+        && d.items is list && d.items.size() >= 1 && d.items.size() <= 30
+        && (d.get('productIds', null) == null
+            || (d.productIds is list && d.productIds.size() >= 1 && d.productIds.size() <= 30))
+        && d.itemsCount is int && d.itemsCount >= 1 && d.itemsCount <= 300
+        && d.subtotalCents is int && d.subtotalCents > 0
+        && d.totalCents is int
+        && d.totalCents == d.subtotalCents + d.shipping.costCents
+        && d.paymentMethod in ['yape', 'plin', 'transferencia', 'contraentrega']
+        && d.get('operationNumber', null) == null
+        && d.status == 'pendiente'
+        && d.stockApplied == false
+        && d.history is list && d.history.size() == 1
+        && d.createdAt == request.time
+        && d.updatedAt == request.time
+        // Todo pedido nace junto con sus datos de contacto (mismo lote).
+        && existsAfter(/databases/$(database)/documents/orderContacts/$(code));
+    }
+
+    // El cliente (con el código del pedido) solo puede registrar su N° de operación una vez.
+    function validPaymentReport() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return before.status == 'pendiente'
+        && before.paymentMethod != 'contraentrega'
+        && after.diff(before).affectedKeys().hasOnly(['operationNumber', 'status', 'history', 'updatedAt'])
+        && after.status == 'verificando'
+        && str(after.operationNumber, 4, 30)
+        && after.history is list
+        && after.history.size() == before.history.size() + 1
+        && after.updatedAt == request.time;
+    }
+
+    // ---------- Datos personales del pedido ----------
+    // Solo los leen el equipo y el dueño de la cuenta que hizo el pedido.
+    match /orderContacts/{code} {
+      allow get: if isStaff()
+        || (signedIn() && get(/databases/$(database)/documents/orders/$(code)).data.userId == request.auth.uid);
+      allow list: if isStaff();
+      // Se crea en el mismo lote que el pedido nuevo (o lo crea dueño/admin al migrar pedidos antiguos).
+      allow create: if (!exists(/databases/$(database)/documents/orders/$(code))
+            && existsAfter(/databases/$(database)/documents/orders/$(code))
+            && validContact(request.resource.data))
+        || (hasRole(['dueno', 'admin']) && validContact(request.resource.data));
+      allow update, delete: if hasRole(['dueno', 'admin']);
+    }
+
+    function validContact(c) {
+      return c.keys().hasOnly(['customer', 'shipping', 'notes', 'createdAt'])
+        && c.customer.keys().hasOnly(['name', 'email', 'phone'])
+        && str(c.customer.name, 2, 100)
+        && str(c.customer.email, 5, 150)
+        && str(c.customer.phone, 9, 20)
+        && c.shipping.keys().hasOnly(['address', 'reference'])
+        && str(c.shipping.address, 5, 200)
+        && optStr(c.shipping.get('reference', null), 200)
+        && optStr(c.get('notes', null), 500);
+    }
+
+    // ---------- Kardex (historial de inventario) ----------
+    // Movimientos inmutables: nadie puede editarlos ni borrarlos.
+    // Dueño/administrador registran cualquier tipo; el vendedor solo ventas y devoluciones de pedidos.
+    match /stockMovements/{id} {
+      allow get, list: if hasRole(['dueno', 'admin', 'vendedor']);
+      allow create: if validMovement(request.resource.data)
+        && (hasRole(['dueno', 'admin'])
+            || (hasRole(['vendedor'])
+                && request.resource.data.type in ['venta', 'cancelacion']
+                && request.resource.data.orderCode is string));
+      allow update, delete: if false;
+    }
+
+    function validMovement(m) {
+      return m.keys().hasOnly(['productId', 'productName', 'size', 'type', 'delta', 'before', 'after',
+                               'reason', 'orderCode', 'byUid', 'byEmail', 'createdAt'])
+        && str(m.productId, 1, 120)
+        && str(m.productName, 0, 120)
+        && str(m.size, 1, 10)
+        && m.type in ['entrada', 'salida', 'ajuste', 'venta', 'cancelacion', 'edicion', 'alta']
+        && m.before is int && m.after is int && m.delta is int
+        && m.delta != 0
+        && m.after == m.before + m.delta
+        && m.after >= 0
+        && optStr(m.get('reason', null), 200)
+        && (m.get('orderCode', null) == null || m.orderCode.matches('^EK-[A-Z0-9]{8}$'))
+        && m.byUid == request.auth.uid
+        && m.createdAt == request.time;
+    }
+
+    // ---------- Reseñas ----------
+    // Id = {código de pedido}_{id de producto}: una reseña por producto comprado.
+    // Solo el cliente con cuenta, en un pedido suyo ENTREGADO que incluya ese producto.
+    match /reviews/{id} {
+      allow get, list: if resource.data.status == 'publicada'
+        || isStaff()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if validNewReview(id);
+      // El cliente puede corregir su calificación y comentario.
+      allow update: if (signedIn()
+            && resource.data.userId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'comment', 'updatedAt'])
+            && validRating(request.resource.data)
+            && request.resource.data.updatedAt == request.time)
+        // El equipo modera (ocultar/publicar) y responde.
+        || (hasRole(['dueno', 'admin', 'soporte'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'repliedAt', 'repliedBy'])
+            && request.resource.data.status in ['publicada', 'oculta']
+            && optStr(request.resource.data.get('reply', null), 500));
+      allow delete: if (signedIn() && resource.data.userId == request.auth.uid) || hasRole(['dueno', 'admin']);
+    }
+
+    function validRating(r) {
+      return r.rating is int && r.rating >= 1 && r.rating <= 5
+        && optStr(r.get('comment', null), 500);
+    }
+
+    function validNewReview(id) {
+      let d = request.resource.data;
+      let o = get(/databases/$(database)/documents/orders/$(d.orderCode)).data;
+      return signedIn()
+        && d.keys().hasOnly(['productId', 'orderCode', 'userId', 'name', 'rating', 'comment', 'size',
+                             'status', 'createdAt', 'updatedAt'])
+        && id == d.orderCode + '_' + d.productId
+        && d.userId == request.auth.uid
+        && o.userId == request.auth.uid
+        && o.status == 'entregado'
+        && d.productId in o.productIds
+        && str(d.name, 2, 60)
+        && optStr(d.get('size', null), 10)
+        && validRating(d)
+        && d.status == 'publicada'
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
     // ---------- Reclamos ----------
     // Un reclamo por pedido: el id del documento es el código del pedido.
     // Lo crea el cliente (con el código) cuando el pedido ya fue confirmado, enviado o entregado.
+    // No guarda datos personales. El cliente puede responder mientras esté abierto o en revisión.
     match /claims/{code} {
       allow get: if true;
       allow list: if hasRole(['dueno', 'admin', 'soporte'])
         || (signedIn() && resource.data.userId == request.auth.uid);
       allow create: if validNewClaim(code);
-      allow update: if hasRole(['dueno', 'admin', 'soporte']) && validClaimUpdate();
+      allow update: if (hasRole(['dueno', 'admin', 'soporte']) && validClaimUpdate()) || validCustomerReply();
       allow delete: if hasRole(['dueno']);
     }
 
     function validNewClaim(code) {
       let d = request.resource.data;
       let o = get(/databases/$(database)/documents/orders/$(code)).data;
-      return d.keys().hasOnly(['orderCode', 'userId', 'customer', 'type', 'description', 'photoUrl',
+      return d.keys().hasOnly(['orderCode', 'userId', 'type', 'description', 'photoUrl',
                                'status', 'history', 'createdAt', 'updatedAt'])
-        && d.keys().hasAll(['orderCode', 'userId', 'customer', 'type', 'description',
+        && d.keys().hasAll(['orderCode', 'userId', 'type', 'description',
                             'status', 'history', 'createdAt', 'updatedAt'])
         && d.orderCode == code
         && o.status in ['confirmado', 'enviado', 'entregado']
-        && d.customer == o.customer
         && d.userId == o.userId
         && d.type in ['no_llego', 'llego_mal', 'equivocado', 'incompleto', 'otro']
         && str(d.description, 10, 1000)
@@ -166,55 +318,24 @@ service cloud.firestore {
         && optStr(after.get('assignedTo', null), 150)
         && after.history is list
         && after.history.size() == before.history.size() + 1
+        && after.history.size() <= 60
         && after.updatedAt == request.time;
     }
 
-    function validNewOrder(code) {
-      let d = request.resource.data;
-      return d.keys().hasOnly(['code', 'userId', 'customer', 'shipping', 'notes', 'items', 'itemsCount',
-                               'subtotalCents', 'totalCents', 'paymentMethod', 'operationNumber',
-                               'status', 'history', 'stockApplied', 'createdAt', 'updatedAt'])
-        && d.keys().hasAll(['code', 'userId', 'customer', 'shipping', 'items', 'itemsCount',
-                            'subtotalCents', 'totalCents', 'paymentMethod', 'status', 'history',
-                            'stockApplied', 'createdAt', 'updatedAt'])
-        && d.code == code
-        && code.matches('^EK-[A-Z0-9]{8}$')
-        && (d.userId == null || (signedIn() && d.userId == request.auth.uid))
-        && d.customer.keys().hasOnly(['name', 'email', 'phone'])
-        && str(d.customer.name, 2, 100)
-        && str(d.customer.email, 5, 150)
-        && str(d.customer.phone, 9, 20)
-        && d.shipping.keys().hasOnly(['district', 'address', 'reference', 'costCents'])
-        && str(d.shipping.district, 2, 60)
-        && str(d.shipping.address, 5, 200)
-        && optStr(d.shipping.reference, 200)
-        && d.shipping.costCents is int && d.shipping.costCents >= 0
-        && optStr(d.get('notes', null), 500)
-        && d.items is list && d.items.size() >= 1 && d.items.size() <= 30
-        && d.itemsCount is int && d.itemsCount >= 1 && d.itemsCount <= 300
-        && d.subtotalCents is int && d.subtotalCents > 0
-        && d.totalCents is int
-        && d.totalCents == d.subtotalCents + d.shipping.costCents
-        && d.paymentMethod in ['yape', 'plin', 'transferencia', 'contraentrega']
-        && d.get('operationNumber', null) == null
-        && d.status == 'pendiente'
-        && d.stockApplied == false
-        && d.history is list && d.history.size() == 1
-        && d.createdAt == request.time
-        && d.updatedAt == request.time;
-    }
-
-    // El cliente (con el código del pedido) solo puede registrar su N° de operación una vez.
-    function validPaymentReport() {
+    // El cliente agrega un mensaje: no cambia el estado y el último mensaje debe ser suyo.
+    function validCustomerReply() {
       let before = resource.data;
       let after = request.resource.data;
-      return before.status == 'pendiente'
-        && before.paymentMethod != 'contraentrega'
-        && after.diff(before).affectedKeys().hasOnly(['operationNumber', 'status', 'history', 'updatedAt'])
-        && after.status == 'verificando'
-        && str(after.operationNumber, 4, 30)
+      let last = after.history[after.history.size() - 1];
+      return before.status in ['abierto', 'en_revision']
+        && after.diff(before).affectedKeys().hasOnly(['history', 'updatedAt'])
         && after.history is list
         && after.history.size() == before.history.size() + 1
+        && after.history.size() <= 40
+        && last.keys().hasOnly(['status', 'at', 'note', 'by'])
+        && last.by == 'cliente'
+        && last.status == before.status
+        && str(last.note, 2, 500)
         && after.updatedAt == request.time;
     }
   }

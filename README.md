@@ -92,6 +92,68 @@ El cliente ve el estado y las respuestas en la página de su pedido.
 
 > Después de actualizar el código, vuelve a **publicar `firestore.rules`** en la consola de Firebase.
 
+## Novedades (diciembre 2026)
+
+### Pasos después de actualizar
+1. `npm install` y luego `npm run build`.
+2. `firebase deploy` (publica la página **y** las reglas nuevas de `firestore.rules`).
+3. Entra al panel como Dueño → *Datos de ejemplo* → **Proteger pedidos antiguos** (una sola vez).
+4. Opcional: completa en `.env` las variables de EmailJS y Cloudinary (ver `.env.example`).
+
+### Privacidad de los pedidos
+El pedido público (`orders/{código}`) ya no guarda nombre, correo, celular, dirección ni notas. Esos datos están en
+`orderContacts/{código}`, que solo pueden leer el equipo y el dueño de la cuenta que compró. Para rastrear como invitado
+se compara la huella SHA-256 del correo (`emailHash`).
+
+### Reglas más estrictas
+- El delivery debe ser exactamente S/ 5.00 (si cambias `STORE.delivery.costCents`, cambia también `firestore.rules`).
+- Todo pedido nuevo debe crearse junto con sus datos de contacto.
+
+### Stock
+Antes de pagar se vuelve a revisar el stock: si otro cliente compró la última unidad, la página del pedido pide no pagar
+y escribir por WhatsApp. El panel marca los pedidos "Sin stock suficiente".
+(Una reserva real de stock necesitaría Cloud Functions, que exigen el plan de pago de Firebase.)
+
+### Avisos
+- Contadores en el menú del panel (pedidos por atender, reclamos con novedades), actualizados cada minuto.
+- Campana en la barra superior: activa notificaciones del navegador mientras el panel esté abierto.
+- Botón para avisar al cliente por WhatsApp al actualizar un reclamo.
+- Correos automáticos con EmailJS (opcional): pedido nuevo, cambio de estado, reclamo nuevo y respuestas.
+
+### Reclamos
+El cliente puede responder en su reclamo mientras esté *Abierto* o *En revisión*. El panel marca "Cliente respondió".
+
+### Fotos
+Con Cloudinary configurado aparece **Subir foto** en el formulario de productos y en los reclamos.
+
+### Reportes (Dueño y Administrador)
+*Admin → Reportes*: ventas por día o mes, ticket promedio, cancelaciones, productos y tallas más vendidos, ventas por
+método de pago y distrito, reclamos por tipo y estado, tiempos de respuesta y resolución. Exporta a Excel (.csv).
+
+### Otras mejoras
+- Vista previa al compartir el enlace (Open Graph) con `public/img/og-cover.png`.
+- Correo de verificación al registrarse y aviso en *Mi cuenta* para reenviarlo.
+- Paginación en pedidos, productos, reclamos y clientes del panel.
+- Seeder: `npm run seed:users -- --remove` borra las cuentas de demostración; `SEED_PASSWORD=...` cambia sus contraseñas.
+
+### Inventario (kardex)
+*Admin → Inventario (kardex)*: cada cambio de stock queda registrado (fecha, producto, talla, tipo, cantidad,
+stock antes → después, motivo, pedido y usuario). Se registra solo al confirmar/cancelar pedidos y al editar el stock
+de un producto; dueño y administrador también registran **entradas**, **salidas** y **ajustes por conteo físico**.
+Los movimientos no se pueden editar ni borrar (lo impiden las reglas). Filtros por producto, tipo y periodo; exporta a Excel.
+El vendedor puede consultarlo; soporte no.
+
+### Reseñas
+Los clientes con cuenta califican (1 a 5 estrellas + comentario) los productos de sus pedidos **entregados**:
+desde la página del producto o con el botón *★ Calificar* en *Mi cuenta*. Una reseña por producto y pedido, con la marca
+"Compra verificada" y el nombre abreviado (Ana P.). Soporte, administrador y dueño las moderan en *Admin → Reseñas*
+(ocultar/publicar y responder públicamente).
+Para que los pedidos anteriores también se puedan reseñar, vuelve a pulsar **Proteger pedidos antiguos** en *Datos de ejemplo*.
+
+### Pruebas
+`npm run test:integration` ejecuta 65 pruebas (roles, privacidad, delivery, stock, reclamos, kardex, reseñas, migración y reportes)
+contra la réplica de las reglas, sin navegador.
+
 ## Publicar en internet (opcional)
 
 ```bash

@@ -7,7 +7,7 @@ import { useAsync } from '../hooks/useAsync';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { claimStatusLabel, claimStatusTone, getClaim } from '../services/claims';
-import { changeOrderStatus, getOrder } from '../services/orders';
+import { changeOrderStatus, getOrderFull } from '../services/orders';
 import { getProductsFresh } from '../services/catalog';
 import { formatDateTime, moneyCents, unitPriceCents } from '../lib/format';
 import { TRANSITIONS, paymentLabel, statusLabel, statusTone } from '../lib/orderStatus';
@@ -32,7 +32,7 @@ export default function OrderDetail() {
   const [busy, setBusy] = useState(false);
 
   const { data, loading, error, reload } = useAsync(async () => {
-    const order = await getOrder(code);
+    const order = await getOrderFull(code);
     if (!order) return { order: null };
     const [products, claim] = await Promise.all([
       getProductsFresh(order.items.map((i) => i.productId)),
@@ -44,13 +44,18 @@ export default function OrderDetail() {
       .map((i) => `${i.name}: pedido a ${moneyCents(i.priceCents)}, catálogo actual ${moneyCents(unitPriceCents(products.get(i.productId)))}`);
     const recomputed = order.items.reduce((s, i) => s + i.priceCents * i.qty, 0);
     if (recomputed !== order.subtotalCents) priceWarnings.push(`El subtotal guardado (${moneyCents(order.subtotalCents)}) no coincide con la suma de las prendas (${moneyCents(recomputed)}).`);
-    return { order, priceWarnings, claim };
+    // Stock actual vs. lo pedido (solo importa mientras no se haya descontado).
+    const stockWarnings = order.stockApplied || ['cancelado', 'entregado'].includes(order.status) ? [] : order.items
+      .filter((i) => Number(products.get(i.productId)?.stock?.[i.size] ?? 0) < i.qty)
+      .map((i) => `${i.name} talla ${i.size}: pidió ${i.qty}, quedan ${Number(products.get(i.productId)?.stock?.[i.size] ?? 0)}.`);
+    return { order, priceWarnings, stockWarnings, claim };
   }, [code]);
 
   if (loading && !data) return <Spinner />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data.order) return <ErrorState message="Pedido no encontrado." />;
-  const { order, priceWarnings, claim } = data;
+  const { order, priceWarnings, stockWarnings, claim } = data;
+  const customer = order.customer ?? { name: 'Cliente', email: '', phone: '' };
   const next = can('orders.manage') ? (TRANSITIONS[order.status] ?? []) : [];
 
   const change = async (status) => {
@@ -68,7 +73,7 @@ export default function OrderDetail() {
     }
   };
 
-  const msgCliente = `Hola ${order.customer.name.split(' ')[0]}, te escribimos de ${STORE.name} 🛍️ sobre tu pedido ${order.code} (${statusLabel(order.status)}).`;
+  const msgCliente = `Hola ${customer.name.split(' ')[0]}, te escribimos de ${STORE.name} 🛍️ sobre tu pedido ${order.code} (${statusLabel(order.status)}).`;
 
   return (
     <>
@@ -92,6 +97,13 @@ export default function OrderDetail() {
         </div>
       )}
 
+      {stockWarnings.length > 0 && (
+        <div className="alert alert-danger no-print">
+          <AlertTriangle size={18} /> <strong>Stock insuficiente:</strong> avisa al cliente antes de que pague o confirma otra talla.
+          <ul>{stockWarnings.map((w) => <li key={w}>{w}</li>)}</ul>
+        </div>
+      )}
+
       {priceWarnings.length > 0 && (
         <div className="alert alert-warning no-print">
           <AlertTriangle size={18} /> <strong>Revisa los montos antes de confirmar:</strong>
@@ -104,9 +116,9 @@ export default function OrderDetail() {
           <h2 className="only-print">{STORE.name} · Pedido {order.code}</h2>
           <OrderSummary order={order} />
           <div className="gap-row mt-2 no-print">
-            <a className="btn btn-whatsapp btn-sm" href={waToCustomer(order.customer.phone, msgCliente)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp al cliente</a>
-            <a className="btn btn-outline btn-sm" href={`mailto:${order.customer.email}?subject=${encodeURIComponent(`Tu pedido ${order.code}`)}`}>Correo: {order.customer.email}</a>
-            <a className="btn btn-outline btn-sm" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${order.shipping.address}, ${order.shipping.district}, Lima`)}`} target="_blank" rel="noopener noreferrer"><Map size={16} /> Mapa</a>
+            <a className="btn btn-whatsapp btn-sm" href={waToCustomer(customer.phone, msgCliente)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp al cliente</a>
+            <a className="btn btn-outline btn-sm" href={`mailto:${customer.email}?subject=${encodeURIComponent(`Tu pedido ${order.code}`)}`}>Correo: {customer.email}</a>
+            <a className="btn btn-outline btn-sm" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${order.shipping.address ?? ""}, ${order.shipping.district}, Lima`)}`} target="_blank" rel="noopener noreferrer"><Map size={16} /> Mapa</a>
           </div>
         </div>
 

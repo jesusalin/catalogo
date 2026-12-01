@@ -1,11 +1,15 @@
 import {
-  createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile,
+  createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, where, query, writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../firebaseConfig';
 import { ROLE_IDS, normalizeRole } from '../lib/roles';
+
+const accountUrl = () => (typeof window !== 'undefined' ? `${window.location.origin}/cuenta` : undefined);
+const verifyOptions = () => (accountUrl() ? { url: accountUrl() } : undefined);
 
 export const register = async ({ name, email, password, phone }) => {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
@@ -18,7 +22,22 @@ export const register = async ({ name, email, password, phone }) => {
     if (e?.code !== 'permission-denied') throw e;
     await updateDoc(ref, { name: name.trim(), phone: phone?.trim() || null });
   }
+  // Correo de verificación (si falla, la cuenta igual queda creada; se puede reenviar desde "Mi cuenta").
+  sendEmailVerification(cred.user, verifyOptions()).catch((e) => console.warn('[verificación]', e?.code || e));
   return cred.user;
+};
+
+/** Reenvía el correo de verificación al usuario actual. */
+export const resendVerification = () => {
+  if (!auth.currentUser) throw new Error('Inicia sesión primero.');
+  return sendEmailVerification(auth.currentUser, verifyOptions());
+};
+
+/** Vuelve a leer el usuario desde Firebase (para saber si ya verificó su correo). */
+export const reloadUser = async () => {
+  if (!auth.currentUser) return false;
+  await auth.currentUser.reload();
+  return auth.currentUser.emailVerified;
 };
 
 export const login = (email, password) => signInWithEmailAndPassword(auth, email.trim(), password);

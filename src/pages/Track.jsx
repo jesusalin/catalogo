@@ -5,6 +5,7 @@ import PageHeader from '../components/layout/PageHeader';
 import OrderTimeline from '../components/order/OrderTimeline';
 import OrderSummary from '../components/order/OrderSummary';
 import { trackOrder } from '../services/orders';
+import { usePageMeta } from '../hooks/usePageMeta';
 import { formatDateTime } from '../lib/format';
 import { statusLabel, statusTone } from '../lib/orderStatus';
 import { friendlyError } from '../lib/errors';
@@ -14,6 +15,7 @@ export default function Track() {
   const [code, setCode] = useState(params.get('codigo') || '');
   const [email, setEmail] = useState('');
   const [state, setState] = useState({ loading: false, order: null, searched: false, error: '' });
+  usePageMeta({ title: 'Rastrear pedido' });
 
   const submit = async (e) => {
     e.preventDefault();

@@ -3,6 +3,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Heart, Minus, Plus, ShoppingBag, Truck, ShieldCheck, Ruler, MessageCircle, Shirt } from 'lucide-react';
 import SafeImage from '../components/ui/SafeImage';
 import ProductRail from '../components/product/ProductRail';
+import ProductReviews from '../components/product/ProductReviews';
+import { Stars } from '../components/ui/Stars';
+import { listProductReviews, summarize } from '../services/reviews';
 import { EmptyState, ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { getProduct, listActiveProducts, listCategories } from '../services/catalog';
@@ -11,6 +14,7 @@ import { useFavorites } from '../context/FavoritesContext';
 import { useToast } from '../context/ToastContext';
 import { discountPct, hasSale, money } from '../lib/format';
 import { waConsulta } from '../lib/whatsapp';
+import { usePageMeta } from '../hooks/usePageMeta';
 import { GENDERS, LOW_STOCK, MAX_QTY_PER_ITEM, STORE } from '../config/store';
 
 export default function ProductDetail() {
@@ -29,6 +33,11 @@ export default function ProductDetail() {
   }, [id]);
 
   const product = data?.product;
+  const { data: reviews, reload: reloadReviews } = useAsync(
+    () => (id ? listProductReviews(id).catch(() => []) : Promise.resolve([])),
+    [id],
+  );
+  const rating = summarize(reviews ?? []);
   const [imgIndex, setImgIndex] = useState(0);
   const [size, setSize] = useState('');
   const [color, setColor] = useState('');
@@ -40,9 +49,12 @@ export default function ProductDetail() {
   useEffect(() => {
     setImgIndex(0); setSize(''); setQty(1); setTab('desc');
     setColor(product?.colors?.[0]?.name ?? '');
-    if (product) document.title = `${product.name} · ${STORE.name}`;
-    return () => { document.title = `${STORE.name} · ${STORE.tagline}`; };
   }, [product]);
+  usePageMeta(product ? {
+    title: product.name,
+    description: (product.shortDescription || product.description || '').slice(0, 160),
+    image: product.images?.[0],
+  } : {});
 
   const images = product?.images?.length ? product.images : [''];
 
@@ -130,6 +142,11 @@ export default function ProductDetail() {
         <div className="detail-info">
           {data.category && <span className="kicker">{data.category.name} · {GENDERS.find((g) => g.id === product.gender)?.label}</span>}
           <h1 className="detail-title">{product.name}</h1>
+          {rating.count > 0 && (
+            <a href="#resenas" className="detail-rating">
+              <Stars value={rating.avg} /> <span>{rating.avg.toFixed(1)} · {rating.count} reseña(s)</span>
+            </a>
+          )}
           <div className="price price-lg">
             <span className="price-now">{money(hasSale(product) ? product.salePrice : product.price)}</span>
             {hasSale(product) && <span className="price-old">{money(product.price)}</span>}
@@ -208,6 +225,8 @@ export default function ProductDetail() {
           </div>
         </div>
       </section>
+
+      <ProductReviews product={product} reviews={reviews ?? []} onChanged={reloadReviews} />
 
       {data.related?.length > 0 && (
         <section className="section-sm">

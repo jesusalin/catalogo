@@ -1,7 +1,8 @@
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where,
+  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
+import { diffMovements, movementRef } from './inventory';
 import { newProductId, slugify } from '../lib/slug';
 
 /*
@@ -163,17 +164,34 @@ export const normalizeProduct = (data) => {
   };
 };
 
-export const saveProduct = async (id, data) => {
+/**
+ * Crea o edita un producto. Si cambia el stock de alguna talla, deja el movimiento en el kardex
+ * (en el mismo lote, así nunca hay cambios de stock sin registro).
+ */
+export const saveProduct = async (id, data, { reason } = {}) => {
   const clean = normalizeProduct(data);
+  const batch = writeBatch(db);
+  let productId = id;
+  let beforeStock = {};
   if (id) {
-    await updateDoc(doc(db, 'products', id), { ...clean, updatedAt: serverTimestamp() });
-    invalidateCatalog();
-    return id;
+    const current = await getDoc(doc(db, 'products', id));
+    beforeStock = current.exists() ? (current.data().stock || {}) : {};
+    batch.update(doc(db, 'products', id), { ...clean, updatedAt: serverTimestamp() });
+  } else {
+    productId = newProductId(clean.name);
+    batch.set(doc(db, 'products', productId), { ...clean, soldCount: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   }
-  const newId = newProductId(clean.name);
-  await setDoc(doc(db, 'products', newId), { ...clean, soldCount: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  diffMovements({
+    productId,
+    productName: clean.name,
+    beforeStock,
+    afterStock: clean.stock,
+    type: id ? undefined : 'alta',
+    reason: reason || (id ? 'Edición del producto' : 'Producto nuevo'),
+  }).forEach((m) => batch.set(movementRef(), m));
+  await batch.commit();
   invalidateCatalog();
-  return newId;
+  return productId;
 };
 
 export const setProductActive = async (id, active) => {

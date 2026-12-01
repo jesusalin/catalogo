@@ -85,7 +85,7 @@ export default function Checkout() {
       writeJSON('eark:orders', [code, ...(Array.isArray(mine) ? mine : [])].slice(0, 20));
       writeJSON(DRAFT_KEY, { ...form, address: '', reference: '', notes: '', accept: false });
       placed.current = true;
-      navigate(`/pedido/${code}?nuevo=1`, { replace: true });
+      navigate(`/pedido/${code}?nuevo=1`, { replace: true, state: { firstName: form.name.trim().split(' ')[0] } });
       cart.clear();
     } catch (err) {
       console.error(err);

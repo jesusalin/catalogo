@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import SafeImage from '../components/ui/SafeImage';
+import ImageUpload from '../components/ui/ImageUpload';
+import { uploadEnabled } from '../lib/upload';
 import { ErrorState, Spinner } from '../components/ui/Feedback';
 import { useAsync } from '../hooks/useAsync';
 import { useToast } from '../context/ToastContext';
@@ -42,6 +44,7 @@ export default function ProductForm() {
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [stockReason, setStockReason] = useState('');
 
   const { data, loading, error, reload } = useAsync(async () => {
     const [categories, sizes, product] = await Promise.all([
@@ -100,7 +103,7 @@ export default function ProductForm() {
     setSaving(true);
     try {
       const stock = Object.fromEntries(Object.entries(form.stock).map(([k, v]) => [k, Number(v)]));
-      const savedId = await saveProduct(isNew ? null : id, { ...form, stock });
+      const savedId = await saveProduct(isNew ? null : id, { ...form, stock }, { reason: stockReason.trim() || undefined });
       toast.success(isNew ? 'Producto creado.' : 'Producto actualizado.');
       navigate(isNew ? `/admin/productos/${savedId}` : '/admin/productos', { replace: isNew });
     } catch (err) {
@@ -174,6 +177,12 @@ export default function ProductForm() {
             ))}
             {(data.sizes ?? []).length === 0 && <p className="text-danger small">No hay tallas. <Link to="/admin/tallas">Créalas aquí</Link>.</p>}
             {err('stock')}
+            {!isNew && (
+              <label className="field mt-2">
+                <span>Motivo del cambio de stock (queda en el kardex)</span>
+                <input value={stockReason} onChange={(e) => setStockReason(e.target.value)} maxLength={200} placeholder="Ej.: Conteo físico del 1/12" />
+              </label>
+            )}
           </div>
 
           <div className="panel">
@@ -194,7 +203,7 @@ export default function ProductForm() {
         <div>
           <div className="panel">
             <h3>Imágenes *</h3>
-            <p className="muted small">Pega URLs de imágenes (https). La primera es la principal; la segunda aparece al pasar el mouse.</p>
+            <p className="muted small">{uploadEnabled ? 'Sube fotos desde tu equipo o pega URLs (https).' : 'Pega URLs de imágenes (https).'} La primera es la principal; la segunda aparece al pasar el mouse.</p>
             {form.images.map((url, i) => (
               <div key={i} className="img-row">
                 <SafeImage src={url} alt="" className="img-preview" />
@@ -203,7 +212,16 @@ export default function ProductForm() {
               </div>
             ))}
             {form.images.length < 8 && (
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setForm((f) => ({ ...f, images: [...f.images, ''] }))}><Plus size={14} /> Agregar imagen</button>
+              <div className="gap-row">
+                <ImageUpload
+                  folder="eark/productos"
+                  onUploaded={(url) => setForm((f) => {
+                    const imgs = f.images.filter((u) => u.trim());
+                    return { ...f, images: [...imgs, url].slice(0, 8) };
+                  })}
+                />
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setForm((f) => ({ ...f, images: [...f.images, ''] }))}><Plus size={14} /> Agregar URL</button>
+              </div>
             )}
             {err('images')}
           </div>
